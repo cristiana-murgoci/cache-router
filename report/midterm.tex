@@ -1,0 +1,220 @@
+\documentclass{article}
+
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage[accepted]{icml2025}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage[capitalize,noabbrev]{cleveref}
+
+\icmltitlerunning{A Cache-Aware Router for Multi-Replica LLM Serving: Midterm Report}
+
+\begin{document}
+
+\twocolumn[
+\icmltitle{A Cache-Aware Router for Multi-Replica LLM Serving \\ CS 2430 Midterm Report}
+
+\begin{icmlauthorlist}
+\icmlauthor{Cristiana Murgoci}{harvard}
+\end{icmlauthorlist}
+
+\icmlaffiliation{harvard}{Harvard University, Cambridge, MA, USA}
+\icmlcorrespondingauthor{Cristiana Murgoci}{cristiana\_murgoci@college.harvard.edu}
+\icmlkeywords{LLM serving, prefix caching, load balancing}
+
+\vskip 0.3in
+]
+
+\printAffiliationsAndNotice{}
+
+\begin{abstract}
+Serving engines such as vLLM keep the key-value (KV) cache of a prompt's prefix,
+so a later request that starts the same way skips most of its prefill. With
+several replicas behind an ordinary load balancer this cache is largely wasted,
+because requests that share a prefix land on replicas that have never seen it.
+This project builds a router that tracks which prefixes each replica holds and
+sends each request to the replica with the longest cached prefix unless that
+replica is too busy. This report describes the design, what is implemented so
+far (the routing core and a discrete-event simulator; no GPU runs yet), and a
+first simulated evaluation on two replicas. Prefix-aware routing raises the
+prefix-cache hit rate by about 25\% relative to least-loaded routing at every
+sharing ratio, matches consistent hashing on hit rate without its tail-latency
+penalty, and lowers TTFT p99 by 17\% at 75\% prefix sharing. At low sharing it
+does not help. The simulator's cost model is not yet calibrated against real
+hardware, so absolute numbers are provisional.
+\end{abstract}
+
+\section{Problem}
+
+Before an LLM server can emit the first token it must run a prefill pass over
+every prompt token. vLLM~\cite{kwon2023vllm} caches the resulting KV state in
+fixed-size blocks keyed by a hash of the block and everything before it, so a
+request whose prompt begins with an already-cached prefix only pays for the
+new suffix. Many workloads have exactly this shape: a long system prompt,
+tool definitions or documents, followed by a short user turn.
+
+The cache is local to one replica. When a deployment scales to several
+replicas, a round-robin or least-loaded balancer spreads requests that share a
+prefix across all of them, and each replica must compute and store the same
+prefix separately. The opposite extreme, always sending a prefix to the same
+replica (consistent hashing), keeps the cache warm but ignores load: a popular
+prefix overloads its replica while others idle. The question is how to trade
+cache reuse against load balance with a mechanism simple enough to reason
+about and test.
+
+\textbf{Related work.} Prefix-aware routing is an active area.
+Preble~\cite{srivatsa2024preble} schedules prompts across GPUs by combining
+cache reuse and load. SGLang~\cite{zheng2024sglang} ships a cache-aware router
+built on a radix tree, and the vLLM production stack and llm-d offer
+prefix-aware routing options. This project does not claim a new algorithm. Its
+aim is a small router with a single tunable parameter, explicit invariants,
+and an evaluation that reports where cache-aware routing helps and where it
+does not.
+
+\textbf{Challenges.} (1) The router cannot see a replica's cache directly; it
+has to estimate it and the estimate drifts as the replica evicts. (2) Chasing
+the cache concentrates load on hot prefixes. (3) Under overload the router
+must bound how long a request waits rather than let queues grow.
+
+\section{Design}
+
+\textbf{Block chains.} A prompt is split into 16-token blocks. Each block's
+identity is a hash of its parent's hash and its own tokens, the same chained
+scheme vLLM uses. Two prompts share a block hash only if they share the whole
+prefix up to that block, so finding the longest cached prefix is a walk along
+the chain until a hash is missing.
+
+\textbf{Prefix-residency index.} For each replica the router keeps an LRU map
+of block hashes with the same capacity as the replica's cache. When the router
+forwards a request it records the request's blocks as estimated entries.
+Periodically it reconciles: the view of a replica is replaced by what the
+replica reports holding. The index is advisory, and immediately after a
+reconcile it claims no block the replica does not hold.
+
+\textbf{Routing policy.} For a request with $n$ blocks, replica $i$ gets
+\begin{equation}
+S_i = H_i - \alpha\, Q_i ,
+\end{equation}
+where $H_i$ is the matched prefix length divided by $n$, $Q_i$ is the
+replica's queue length divided by the per-replica queue bound, and $\alpha
+\ge 0$ is the only tunable. The eligible replica with the highest score wins;
+ties go to the lowest id. $\alpha = 0$ chases the cache regardless of load and
+large $\alpha$ approaches least-loaded routing.
+
+\textbf{Admission.} A replica is eligible if it is healthy and its queue is
+below the bound (16 here). If no replica is eligible the request waits in a
+global FIFO queue, is retried whenever a slot frees, and is rejected with an
+overload response once it has waited past its deadline (30\,s).
+
+\section{Implementation status}
+
+Implemented, about 730 lines of typed Python (excluding tests) using only the standard library:
+the block-chain hashing, the prefix index, four policies (round-robin,
+least-loaded, consistent hashing on the first eight blocks, and
+prefix-aware), a ground-truth LRU block cache, a seeded shared-prefix workload
+generator, a discrete-event simulator, and summary metrics. The simulator
+runs the same index and policy objects the real router will use.
+
+The simulator models each replica as a first-come-first-served prefill server
+with background batched decoding. Prefill time is a fixed overhead plus a
+per-token cost for uncached tokens and a much smaller cost for cached ones,
+inflated by 2\% for each request decoding on that replica. Default constants
+are a guess for an 8B model in FP16 on one A10G: 5{,}000 prefill tokens/s,
+25\,ms per decode step, and 2{,}900 blocks (about 46k tokens) of KV cache per
+replica. The index is reconciled with ground truth every second.
+
+The five invariants in the project plan are tested with 30 unit and
+property-based tests (Hypothesis): single assignment, index soundness,
+eligibility, bounded wait, and determinism (byte-identical outcomes across
+processes for a fixed seed). The code passes \texttt{mypy --strict}.
+
+Not yet done: the OpenAI-compatible HTTP front end, handling of replica
+failure in the simulator, and any run against real vLLM replicas. The project
+is behind its own schedule, which had a router serving real replicas by late
+October.
+
+\section{Initial evaluation}
+
+\textbf{Setup.} Two simulated replicas. Each trace has 3{,}000 requests with
+Poisson arrivals at 2.0 requests/s, 4{,}096-token prompts and 200 output
+tokens. A fraction $r \in \{0.25, 0.5, 0.75\}$ of every prompt is a shared
+prefix drawn from 32 applications with Zipf(1.1) popularity; the rest is
+unique to the request. The first 10\% of requests are excluded as warm-up.
+Each configuration is run with three seeds; we report the mean and sample
+standard deviation. Hit rate is cached prompt blocks over total prompt
+blocks, so its upper bound is $r$.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/e1_rate2.pdf}
+\caption{Prefix-cache hit rate (left) and TTFT p99 (right) against the
+prefix sharing ratio for four routing policies on two simulated replicas at
+2.0 requests/s. Bars are means over three seeds; error bars are one standard
+deviation.}
+\label{fig:e1}
+\end{figure*}
+
+\textbf{Results (\cref{fig:e1}).} Prefix-aware routing with $\alpha = 1$ and
+consistent hashing reach the same hit rate, about 25\% above round-robin and
+least-loaded at every sharing ratio (for example 0.37 against 0.30 at
+$r = 0.5$). They differ in tail latency. Consistent hashing has the worst
+p99 at $r = 0.25$ and $r = 0.5$ (8.2\,s and 4.1\,s against 4.4\,s and 2.8\,s
+for least-loaded), because it keeps sending a hot prefix to a busy replica.
+Prefix-aware routing avoids that penalty: its p99 is within noise of
+least-loaded at $r = 0.25$ and $r = 0.5$, and 17\% lower at $r = 0.75$
+(1.75\,s against 2.10\,s).
+
+At a higher load of 2.6 requests/s the gap at $r = 0.5$ widens (p99 of
+4.4\,s against 6.4\,s for least-loaded), while at $r = 0.25$ the system is
+saturated and every policy rejects requests and performs the same.
+
+\textbf{Where it does not help.} At 25\% sharing the hit-rate gain is three
+percentage points and there is no latency gain. Hit rates stay well below
+their upper bound $r$ for every policy, because each request also inserts its
+unique tail into the cache and a replica holds only about eleven full prompts,
+so shared prefixes are evicted quickly. Three further simulator sweeps point
+the same way: (i) with four replicas the best $\alpha$ is larger than 1, and
+$\alpha$ between 0.1 and 0.5 gives identical decisions, so the single
+parameter has only a few distinct regimes; (ii) at eight replicas
+prefix-aware routing has the higher hit rate but a worse p99 than
+least-loaded; (iii) refreshing the index every 0.1, 1 or 5 seconds, or
+reading ground truth on every decision, makes no measurable difference at
+this load. These need to be understood before the final report.
+
+\textbf{Limitations.} All numbers come from a simulator whose cost model has
+not been calibrated against real vLLM. The workload is synthetic, with
+fixed prompt and output lengths. Three seeds give only a rough estimate of
+variance for a p99.
+
+\section{Remaining challenges and plan}
+
+\begin{itemize}
+\itemsep0em
+\item \textbf{Real router (by 11/22).} An asynchronous OpenAI-compatible proxy
+in front of $N$ vLLM servers that tokenizes with the model's tokenizer, uses
+the same policy objects as the simulator, and is tested end to end against a
+mock backend before any GPU time is spent.
+\item \textbf{GPU runs and calibration (by 12/1).} Two AWS g5.xlarge instances
+running vLLM with prefix caching and a 7--8B model. Measure prefill
+throughput and decode step time, calibrate the simulator, and repeat the
+experiment of \cref{fig:e1} on real replicas. The main risk is that the
+simulated latency gains shrink on real hardware.
+\item \textbf{Final (by 12/16).} A four-replica run, an overload experiment
+for the admission queue, a study of how to set $\alpha$, the final report,
+and a tagged release.
+\end{itemize}
+
+\section*{Use of AI tools}
+% Course policy: AI use in the project must be acknowledged in the report.
+% Cristiana: edit this paragraph so it matches what you want to say.
+The code described in this report (routing core, simulator, experiment and
+plotting scripts) was written with Claude (Anthropic) under my direction, and
+Claude helped draft this report. I am responsible for the content and am
+reviewing and revising the code.
+
+\bibliography{midterm}
+\bibliographystyle{icml2025}
+
+\end{document}
