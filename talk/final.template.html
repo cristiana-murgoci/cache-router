@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS 2430 final presentation</title>
+<style>
+  :root { --ink:#191919; --muted:#666; --line:#dfe2e8; --blue:#257de0; --hint:#9aa1ad;
+          --mono: ui-monospace, "SF Mono", Menlo, monospace; }
+  * { box-sizing: border-box; }
+  html { scroll-snap-type: y mandatory; }
+  body { margin: 0; background: #e9ebef; color: var(--ink);
+         font: 22px/1.4 -apple-system, "Inter", "Segoe UI", Helvetica, Arial, sans-serif; }
+  .slide { width: 100vw; height: 100vh; scroll-snap-align: start; background: #fff;
+           display: grid; grid-template-rows: auto 1fr auto; padding: 5vh 5vw 3vh; position: relative;
+           border-bottom: 1px solid var(--line); overflow: hidden; }
+  h2 { font-size: 5.2vh; line-height: 1.15; margin: 0 0 2vh; letter-spacing: -0.01em; min-height: 1.2em; }
+  .body { display: grid; gap: 3vw; align-items: center; min-height: 0; }
+  .two { grid-template-columns: 1fr 1.55fr; }
+  .wide { grid-template-columns: 1fr; }
+  .text { font-size: 3.1vh; line-height: 1.45; min-height: 3em; white-space: pre-wrap; align-self: start; }
+  img { max-width: 100%; max-height: 68vh; object-fit: contain; justify-self: center; }
+  [contenteditable] { outline: none; border-radius: 6px; padding: 4px 8px; margin-left: -8px; }
+  [contenteditable]:hover { background: #f4f6fa; }
+  [contenteditable]:focus { background: #eef4fd; box-shadow: 0 0 0 2px var(--blue); }
+  [contenteditable]:empty::before { content: attr(data-hint); color: var(--hint); font-weight: 400; font-style: italic; }
+  table { border-collapse: collapse; font-size: 2.5vh; width: 100%; }
+  th, td { text-align: left; padding: 0.9vh 1.2vw; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .facts { font: 2.2vh/1.6 var(--mono); color: var(--muted); }
+  .foot { display: flex; justify-content: space-between; font: 1.8vh var(--mono); color: var(--muted); padding-top: 1.5vh; }
+  .title-slide { align-content: center; grid-template-rows: auto auto auto; gap: 2vh; }
+  .title-slide h2 { font-size: 8vh; }
+  .bar { position: absolute; right: 2vw; top: 2vh; font: 13px var(--mono); color: #555;
+         border: 1px solid var(--line); padding: 6px 10px; border-radius: 6px; }
+  @page { size: 13.333in 7.5in; margin: 0; }
+  @media print {
+    html { scroll-snap-type: none; } body { background: #fff; }
+    .slide { height: 7.5in; width: 13.333in; page-break-after: always; border: 0; }
+    .bar { display: none; }
+    [contenteditable]:empty::before { content: ""; }
+  }
+</style>
+</head>
+<body>
+
+<section id="s1" class="slide title-slide">
+  <div class="bar">click any grey text to write · ↓ ↑ or space to move · your text saves in this browser · ⌘P makes a PDF</div>
+  <h2 contenteditable data-k="t1" data-hint="Your title"></h2>
+  <div class="text" contenteditable data-k="b1" data-hint="One line: what this project is, in your words"></div>
+  <div class="facts">Cristiana Murgoci · CS 2430 · 3 December 2026</div>
+</section>
+
+<section id="s2" class="slide">
+  <h2 contenteditable data-k="t2" data-hint="Your title: the problem"></h2>
+  <div class="body wide">
+    <div class="text" contenteditable data-k="b2" data-hint="In your words: why does it matter how long a new replica takes to start? Who waits, and who pays?"></div>
+  </div>
+  <div class="foot"><span>measured: first start of a replica on a new machine 402 s · warm restart 53 s</span><span>2</span></div>
+</section>
+
+<section id="s3" class="slide">
+  <h2 contenteditable data-k="t3" data-hint="Your title: the testbed"></h2>
+  <div class="body two">
+    <div class="text" contenteditable data-k="b3" data-hint="In your words: what you built and what it proves"></div>
+    <table>
+      <tr><th>Piece</th><th>What ran</th></tr>
+      <tr><td>GPUs</td><td>2 × AWS g6e.xlarge, one NVIDIA L40S (46 GB) each</td></tr>
+      <tr><td>Serving engine</td><td>vLLM 0.34.0, Qwen3.5-9B, one replica per GPU</td></tr>
+      <tr><td>Router</td><td>llm-d endpoint picker + Envoy, no Kubernetes</td></tr>
+      <tr><td>Workload</td><td>240 requests, ~3,000-token prompts, 50% shared prefix, 2 req/s</td></tr>
+      <tr><td>Outcome</td><td>240 served, 0 errors · TTFT p50 0.21 s, p99 0.43 s</td></tr>
+      <tr><td>Split</td><td>130 / 111 requests · 29.7% / 28.7% of prompt tokens from cache</td></tr>
+    </table>
+  </div>
+  <div class="foot"><span>one run, 22 Nov 2026 · no baseline router has been run on the GPUs yet</span><span>3</span></div>
+</section>
+
+<section id="s4" class="slide">
+  <h2 contenteditable data-k="t4" data-hint="Your title: what the routing experiments showed"></h2>
+  <div class="body two">
+    <div>
+      <div class="text" contenteditable data-k="b4" data-hint="In your words: what you learned about routing, and why you moved on to scaling"></div>
+      <table style="margin-top:2vh">
+        <tr><th>LLMServingSim, 2 replicas</th><th class="n">cache hit</th><th class="n">worst p99</th></tr>
+        <tr><td>round-robin</td><td class="n">69.8%</td><td class="n">7.6 s</td></tr>
+        <tr><td>least-loaded</td><td class="n">69.1%</td><td class="n">4.3 s</td></tr>
+        <tr><td>mine, α = 1</td><td class="n">74.1%</td><td class="n">9.9 s</td></tr>
+        <tr><td>mine, α = 4</td><td class="n">71.7%</td><td class="n">5.2 s</td></tr>
+        <tr><td>llm-d weights</td><td class="n">72.6%</td><td class="n">3.9 s</td></tr>
+      </table>
+    </div>
+    <img src="../results/figures/sim_replicas_vs_policy.png" alt="TTFT p99 by policy at 8 and 16 replicas">
+  </div>
+  <div class="foot"><span>table: 200 real requests (Mooncake trace), one run · figure: own simulator, one run</span><span>4</span></div>
+</section>
+
+<section id="s5" class="slide">
+  <h2 contenteditable data-k="t5" data-hint="Your title: what a new replica pays"></h2>
+  <div class="body two">
+    <div class="text" contenteditable data-k="b5" data-hint="In your words: where do the 402 seconds go, and which part surprised you?"></div>
+    <img src="../results/figures/coldstart_first_start.png" alt="First start on a new machine, 402 seconds, by cause">
+  </div>
+  <div class="foot"><span>vLLM 0.34, Qwen3.5-9B, one L40S · first start on a new machine, one run</span><span>5</span></div>
+</section>
+
+<section id="s6" class="slide">
+  <h2 contenteditable data-k="t6" data-hint="Your title: testing the papers against today's vLLM"></h2>
+  <div class="body two">
+    <div>
+      <div class="text" contenteditable data-k="b6" data-hint="In your words: what you expected from Medusa and HydraServe, and what you found instead"></div>
+      <table style="margin-top:2vh">
+        <tr><th>Warm start</th><th class="n">ready after</th></tr>
+        <tr><td>default</td><td class="n">53.2 s</td></tr>
+        <tr><td>+ vLLM's saved startup plan</td><td class="n">53.0 s</td></tr>
+        <tr><td>CUDA graph capture alone</td><td class="n">7 s</td></tr>
+      </table>
+    </div>
+    <img src="../results/figures/coldstart_warm_stages.png" alt="Stages of a 53-second warm start">
+  </div>
+  <div class="foot"><span>warm start repeated four times: 53.1 to 53.4 s · startup plan: one run saved, one applied</span><span>6</span></div>
+</section>
+
+<section id="s7" class="slide">
+  <h2 contenteditable data-k="t7" data-hint="Your title: the result"></h2>
+  <div class="body two">
+    <div class="text" contenteditable data-k="b7" data-hint="In your words: what you changed, why the plain copy only half worked, and how you found the cause"></div>
+    <img src="../results/figures/coldstart_shipping.png" alt="Starting a new replica: no caches, caches copied, caches copied with dates fixed">
+  </div>
+  <div class="foot"><span>the caches: Triton kernels 69 MB + FlashInfer module 5 MB · same GPU type and software on both machines</span><span>7</span></div>
+</section>
+
+<section id="s8" class="slide">
+  <h2 contenteditable data-k="t8" data-hint="Your title: limits and what comes next"></h2>
+  <div class="body wide">
+    <div class="text" contenteditable data-k="b8" data-hint="In your words. Facts you may want: few runs per condition · both machines identical · the date fix is done by hand · model download (153 s) not yet attacked · autoscaler on llm-d not built yet · AI tools wrote the code under your direction"></div>
+  </div>
+  <div class="foot"><span>code and results: router/, sim/, experiments/, results/</span><span>8</span></div>
+</section>
+
+<script>
+  const KEY = "cs2430-final-";
+  document.querySelectorAll("[contenteditable]").forEach(el => {
+    const saved = localStorage.getItem(KEY + el.dataset.k);
+    if (saved) el.innerText = saved;
+    el.addEventListener("input", () => {
+      if (!el.innerText.trim()) el.innerHTML = "";
+      localStorage.setItem(KEY + el.dataset.k, el.innerText.trim() ? el.innerText : "");
+    });
+  });
+  const slides = [...document.querySelectorAll(".slide")];
+  addEventListener("keydown", e => {
+    if (e.target.isContentEditable) { if (e.key === "Escape") e.target.blur(); return; }
+    const cur = Math.round(scrollY / innerHeight);
+    const go = d => { e.preventDefault(); slides[Math.max(0, Math.min(slides.length - 1, cur + d))].scrollIntoView(); };
+    if (["ArrowDown", "ArrowRight", "PageDown", " "].includes(e.key)) go(1);
+    if (["ArrowUp", "ArrowLeft", "PageUp"].includes(e.key)) go(-1);
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+name, memory.total [MiB], driver_version
+NVIDIA L40S, 46068 MiB, 580.126.09
+0.34.0
+NAME                 MODEL                              SIZE TYPE MOUNTPOINT
+loop0                                                  28.2M loop /snap/amazon-ssm-agent/13009
+loop1                                                  28.4M loop /snap/amazon-ssm-agent/13349
+loop2                                                  63.8M loop /snap/core20/2769
+loop3                                                    74M loop /snap/core22/2411
+loop4                                                  91.7M loop /snap/lxd/38800
+loop5                                                  49.3M loop /snap/snapd/26865
+nvme1n1              Amazon EC2 NVMe Instance Storage 232.8G disk 
+└─vg.01-lv_ephemeral                                  232.8G lvm  /opt/dlami/nvme
+nvme0n1              Amazon Elastic Block Store         150G disk 
+├─nvme0n1p1                                           149.9G part /
+├─nvme0n1p14                                              4M part 
+└─nvme0n1p15                                            106M part /boot/efi
+               total        used        free      shared  buff/cache   available
+Mem:              30           0          27           0           3          30

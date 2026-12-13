@@ -1,0 +1,909 @@
+% Paper draft. Build from this folder:  latexmk -pdf paper.tex
+% Figures: python3 -m experiments.make_paper_figures (from the repository root).
+% Every number in this paper comes from a file under results/; the file is named
+% in a comment next to the number's first use.
+\documentclass{article}
+
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xspace}
+\usepackage{enumitem}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{hyperref}
+\usepackage[accepted]{icml2025}
+\usepackage[capitalize,noabbrev]{cleveref}
+
+\usepackage{xurl}
+\makeatletter
+\renewcommand{\Notice@String}{Preprint. Draft of December 2026.}
+\makeatother
+% Links as thin green boxes around black text (shown on screen, not printed).
+\hypersetup{colorlinks=false, pdfborder={0 0 1}, citebordercolor={0 0.6 0},
+  linkbordercolor={0 0.6 0}, urlbordercolor={0 0.6 0},
+  pdftitle={Where Do the Minutes Go? LLM Replica Cold Starts and the Cost of Autoscaling},
+  pdfauthor={Cristiana Andreea Murgoci}}
+
+\newcommand{\eg}{e.g.,\xspace}
+\newcommand{\ie}{i.e.,\xspace}
+\newcommand{\s}{\,s\xspace}
+\newcommand{\ms}{\,ms\xspace}
+\newcommand{\finding}[1]{\smallskip\noindent\textbf{#1}\xspace}
+
+\icmltitlerunning{Where Do the Minutes Go? LLM Replica Cold Starts and the Cost of Autoscaling}
+
+\begin{document}
+
+\twocolumn[
+\icmltitle{Where Do the Minutes Go? LLM Replica Cold Starts, a Validated\\
+Engine-Step Simulator, and the Cost of Autoscaling}
+
+\begin{icmlauthorlist}
+\icmlauthor{Cristiana Andreea Murgoci}{harvard}
+\end{icmlauthorlist}
+
+\icmlaffiliation{harvard}{Harvard University, Cambridge, MA, USA}
+\icmlcorrespondingauthor{Cristiana Andreea Murgoci}{cristiana\_murgoci@college.harvard.edu}
+\icmlkeywords{LLM serving, cold start, autoscaling, simulation}
+
+\vskip 0.3in
+]
+
+\printAffiliationsAndNotice{}
+
+\begin{abstract}
+A new LLM replica takes minutes to start, and an autoscaler cannot add
+capacity faster than that. We measure where the time goes on vLLM~0.34 serving
+Qwen3.5-9B on L40S GPUs behind the llm-d router, with the model already on
+disk. A replica on a newly booted machine needs 376\s, mostly for just-in-time
+kernel compilation and for reading the weights from a network disk. Shipping
+74\,MB of compile caches, keeping the model on local NVMe and reading it in the
+background cut this to 78\s; most of what remains is CPU-side initialization.
+On real GPUs, the faster start cuts the share of requests whose first token
+takes over 1\s during a scale-out from 21--22\% to 3--7\%. A simulator that
+replays vLLM's scheduler step by step, validated against vLLM's own scheduler
+log and 13 held-out runs, shows that with a 376\s start no autoscaling rule we
+tried beats a fixed fleet at the same latency target, while with a 78\s start
+autoscaling saves 6--32\% of GPU-hours.
+\end{abstract}
+
+% ============================================================================
+\section{Introduction}
+
+Serving a large language model (LLM) to many users means running many copies,
+or \emph{replicas}, of the model, each on its own GPUs, behind a router. Load
+changes within minutes. An autoscaler that adds a replica when load rises only
+helps once that replica answers requests; until then, every request queues on
+the replicas that are already running. If a replica takes minutes to start,
+operators face an unpleasant choice: keep spare replicas running, and pay for
+idle GPUs, or let users wait.
+
+A line of recent systems attacks replica start-up, or \emph{cold start}.
+ServerlessLLM~\citep{fu2024serverlessllm}, BlitzScale~\citep{zhang2025blitzscale}
+and FaaScale~\citep{yu2026faascale} get the weights to the GPU faster;
+HydraServe~\citep{lou2026hydraserve} fetches them in parallel in public clouds;
+Medusa~\citep{zeng2025medusa} and Foundry~\citep{liu2026foundry} save and restore
+state that the engine computes at start-up; DeepServe~\citep{hu2025deepserve},
+Aegaeon~\citep{xiang2025aegaeon} and Cairn~\citep{kim2026cairn} pre-warm, reuse
+or share parts of the engine. \citet{kabakibo2026breaking}
+recently characterized vLLM's start-up step by step and found it mostly
+CPU-bound. Two things remain open for an operator. First, which stages matter
+depends on the deployment and on the engine version: production clusters
+usually keep weights on or near the machine, engines add start-up work with
+every release, and features that a paper proposes may already ship in the
+engine. Second, these works report how much faster a replica starts, not what
+that is worth: how many fewer requests wait during a real scale-out, and how
+many GPU-hours an autoscaler saves over a day.
+
+This paper asks four questions on a current, open-source stack and answers
+them with measurements on real GPUs:
+
+\begin{enumerate}[leftmargin=*,topsep=2pt,itemsep=1pt]
+\item[\textbf{Q1}] With the model already on local disk, where does a new
+replica's start-up time go, stage by stage?
+\item[\textbf{Q2}] Which simple measures remove the expensive stages, which
+stages do recent cold-start systems target, and what is the bottleneck
+afterwards?
+\item[\textbf{Q3}] How much of the serving engine must a simulator reproduce
+for its latency predictions to be trusted, and how do we check that it does?
+\item[\textbf{Q4}] How does start-up time change what autoscaling costs?
+\end{enumerate}
+
+Our testbed runs vLLM~0.34~\citep{kwon2023vllm} serving Qwen3.5-9B on two AWS
+machines with one NVIDIA L40S each, behind the llm-d
+router~\citep{llmd2026,llmdrouter2026}. We make the following contributions.
+
+\finding{A stage-by-stage anatomy of cold start on a newly booted machine
+(\cref{sec:anatomy}).} With the model on the machine's network disk, a replica
+needs 376\s. Of this, 152\s is the profile run, during which PyTorch, Triton and
+FlashInfer compile GPU kernels just in time, and 145\s is reading 19.3\,GB of
+weights at 132\,MB/s. Three measures that do not change vLLM cut start-up to
+78\s ($4.8\times$): copying the 74\,MB of compile caches from a machine that
+has already started the model, keeping the model on local NVMe, and reading the
+weights into memory in the background from the moment of launch. Cairn shares
+such compile artifacts through a CXL memory pool~\citep{kim2026cairn}; we show
+that plain files suffice, once a timestamp check that silently rejects them is
+satisfied.
+
+\finding{What is left, and what is not worth optimizing (\cref{sec:anatomy}).}
+After these measures, 44 of the remaining 78\s (57\%) are CPU-side
+initialization, while the GPU is idle: Python modules are imported twice, once
+by the API server and once by the engine process, and on a newly booted machine
+they too are read from the network disk. The stages that state-restoring systems
+target are small here: profiling and CUDA graph capture take 18\s of a 53\s
+restart, and vLLM~0.34's own saved start-up plan saves less than 1\s, because
+the profile run it is meant to skip is also where the model is compiled.
+
+\finding{Start-up time is user-visible (\cref{sec:scaleout}).} In a real
+scale-out from one replica to two behind llm-d, shipped compile caches shorten
+the new replica's start from 147 to 57\s, and the share of requests whose first
+token takes longer than 1\s drops from 21--22\% to 3--7\%.
+
+\finding{A simulator validated at three levels (\cref{sec:sim}).} We build an
+engine-step simulator that reproduces vLLM's scheduler: per-step token budgets,
+block-aligned prefill chunks, and the prefix-caching rules of hybrid models,
+whose linear-attention state can only be reused from block-aligned checkpoints.
+Two of its rules were found by comparing its planner with vLLM's own scheduler
+log. With them, it plans 99.8\% of engine steps exactly as vLLM did; it predicts
+the median and 99th-percentile time to first token (TTFT) of 13 held-out runs
+within 5\% and 8\% (median absolute error); and it reproduces the real
+scale-outs. A one-prefill-at-a-time model, of the kind that is common in
+serving simulators, is off by up to $4\times$ near saturation.
+
+\finding{Start-up time decides whether autoscaling pays (\cref{sec:autoscale}).}
+Over a simulated day, with the stock 376\s start no setting of a reactive or a
+predictive rule is cheaper than a fixed fleet at the same latency target (6\%
+to 33\% more GPU-hours, across three targets), and the reactive rule cannot
+reach any of the targets. With the 78\s start both rules beat the fixed fleet at
+every target, by 6\% to 32\%. In between, at 215\s, the answer depends on the
+target.
+
+All code, raw measurements and the scripts that produce every table and figure
+are available.%
+\footnote{Repository URL to be added. Every number in this paper is produced
+by a script in the artifact from a measurement file it names.}
+
+% ============================================================================
+\section{Background}
+\label{sec:background}
+
+\paragraph{Engine steps.} vLLM runs a replica as a loop of \emph{engine steps}.
+In each step its scheduler gives every running request either one decode token
+or a chunk of its prompt (\emph{chunked prefill}~\citep{agrawal2024sarathi}), within a
+budget of 2,048 tokens and 256 sequences per step (vLLM~0.34's defaults for
+its API server). A new request therefore needs several steps before its first
+token, and every step it shares with others is longer. With asynchronous
+scheduling, vLLM plans step $k+1$ while step $k$ runs on the GPU.
+
+\paragraph{Prefix caching in hybrid models.} vLLM caches the attention keys
+and values of prompts in fixed-size blocks, indexed by a hash of the block and
+everything before it, so a later request that starts with the same tokens skips
+their prefill~\citep{kwon2023vllm}. Qwen3.5-9B is a \emph{hybrid} model: 24 of
+its 32 layers are Gated DeltaNet linear-attention
+layers~\citep{qwen2026qwen35,yang2025gateddeltanet} and 8 are attention layers.
+The state of a linear-attention layer is a fixed-size summary of everything
+before it, not one entry per token, so it cannot be cut at an arbitrary token.
+vLLM keeps it only at block boundaries (576-token blocks for this model) and
+manages it like the state of Mamba layers~\citep{gu2023mamba}, in three of the
+model's four cache groups~\citep{vllm2026hybridkv}. We find that this changes
+when a prefix is reused (\cref{sec:sim:rules}). The model also has a vision
+encoder, which matters for start-up (\cref{sec:anatomy}).
+
+\paragraph{llm-d.} llm-d~\citep{llmd2026,llmdrouter2026} is a Kubernetes-native distributed
+inference project. Its endpoint picker scores every replica with a weighted sum
+of four scorers: an estimated prefix-cache match (weight 3), queue length (2),
+KV-cache utilization (2), and a scorer that sends requests with no cache match
+to the replica that received such a request least recently (2). Envoy forwards
+the request to the highest-scoring replica. Our \emph{load-only} baseline keeps
+only the queue and KV-cache scorers. We run the picker and Envoy as containers
+without Kubernetes, with a static list of replicas. (The project's current
+default profile has the first three scorers with the same weights.)
+
+\paragraph{Start-up stages.} When \texttt{vllm serve} launches, (1) an API
+server process imports its Python modules and (2) builds the model
+configuration, tokenizer and input processors; (3) an engine process starts,
+imports its own modules and creates a CUDA context; (4) the weights are loaded
+into GPU memory; (5) a \emph{profile run} executes the model once at the
+largest batch, both to measure free memory for the KV cache and, because the
+model is compiled with \texttt{torch.compile}~\citep{ansel2024pytorch2}, to compile
+it; Triton~\citep{tillet2019triton} and FlashInfer~\citep{ye2025flashinfer} kernels
+are compiled on first use; (6) CUDA graphs are captured for common batch sizes;
+(7) the KV cache is allocated and the HTTP server starts. Compiled kernels are
+cached on disk and reused by later starts on the same machine.
+
+% ============================================================================
+\section{Testbed and Method}
+\label{sec:method}
+
+\paragraph{Hardware and software.} Two AWS \texttt{g6e.xlarge} instances in
+one availability zone, each with one NVIDIA L40S GPU (45\,GiB usable), 4~vCPUs,
+32\,GiB of memory, a network-attached EBS volume and a 250\,GB local NVMe
+disk. Each runs vLLM~0.34.0
+(Python~3.12) serving Qwen/Qwen3.5-9B with a 32,768-token context and prefix
+caching on. Replica~0 also runs llm-d's endpoint picker and Envoy~1.33.2 in
+containers (pinned by image digest in the artifact), and the load generator. The model is always on the machine's disk:
+no measurement in this paper downloads it.
+
+\paragraph{Workload.} Our load generator sends OpenAI-style streaming requests
+with Poisson arrivals. Each prompt has 3,006 tokens ($\pm 2$); its first half is
+a prefix shared by every request of the same \emph{application}, one of 32
+applications chosen with Zipf($1.1$) popularity, and its second half is unique.
+Requests ask for 64 output tokens. Because only whole 576-token blocks are
+cached, at most 1,152 tokens of each prompt (38\%) can come from the cache.
+All request rates in this paper are the rates at which requests actually
+arrived, which differ from the generator's setting by up to 21\% for a given
+random seed.
+
+\paragraph{Measurements.} We time cold starts with a script that launches
+\texttt{vllm serve}, timestamps every line of its log, and polls
+\texttt{/health}; log lines mark the end of each stage
+(\cref{sec:background}). ``Newly booted'' starts drop the operating system's
+page cache first, so every file is read from disk; ``restart'' starts find
+the files in memory. Each condition is repeated four times across the two
+machines (two for two conditions), and runs that downloaded weights are
+excluded. For serving runs we record each request's TTFT and cached tokens at
+the client, and vLLM's own counters. To see inside the engine, we also run
+vLLM with a scheduler that subclasses vLLM's and logs, for every step, which
+requests received how many tokens, without changing any decision.
+
+% ============================================================================
+\section{Anatomy of a Cold Start}
+\label{sec:anatomy}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/coldstart.pdf}
+  \caption{Where a new replica's start-up time goes (vLLM~0.34, Qwen3.5-9B,
+  one L40S, model on disk; mean of 4 starts per bar, 2 for ``model on local
+  NVMe'').}
+  \label{fig:coldstart}
+\end{figure}
+
+\begin{table}[t]
+  \caption{Seconds per start-up stage (mean of 4 starts). ``CPU-side init'' is
+  stages 1--3 of \cref{sec:background}; ``shipped'' is shipped compile caches;
+  ``best'' adds the model on local NVMe, read in the background.}
+  \label{tab:stages}
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lrrrrrr@{}}
+    \toprule
+    & \multicolumn{3}{c}{Newly booted} & \multicolumn{3}{c}{Restart} \\
+    \cmidrule(lr){2-4}\cmidrule(l){5-7}
+    Stage & stock & shipped & best & stock & shipped & +plan \\
+    \midrule
+    CPU-side init      & 58.3 & 45.3 & 44.2 & 44.3 & 27.4 & 27.3 \\
+    Load weights       & 145.3 & 145.3 & 8.9 & 5.3 & 5.3 & 5.3 \\
+    Profile run, JIT   & 151.6 & 13.1 & 13.1 & 149.7 & 10.0 & 0.0$^{*}$ \\
+    CUDA graphs        & 13.7 & 8.4 & 8.4 & 13.6 & 8.1 & 17.5$^{*}$ \\
+    KV cache, HTTP     & 7.2 & 3.4 & 3.3 & 6.1 & 2.3 & 2.2 \\
+    \midrule
+    Total              & 376.2 & 215.5 & 78.0 & 219.0 & 53.1 & 52.4 \\
+    \bottomrule
+  \end{tabular}
+
+  \smallskip
+  \footnotesize $^{*}$With the saved plan, vLLM does not log the end of the
+  profile run, so its time is counted under graph capture.
+\end{table}
+% Source: results/coldstart2/summary.md
+
+\Cref{fig:coldstart} and \cref{tab:stages} break down start-up under each
+condition. We discuss the newly booted machine first, because that is what an
+autoscaler gets when it adds a machine.
+
+\paragraph{Stock vLLM: compilation and the network disk.} A stock start on a
+newly booted machine takes 376\s. Two stages dominate. The profile run takes
+152\s, almost all of it just-in-time compilation: on a machine that has
+started the model before, the same stage takes 10\s. Loading weights takes 145\s,
+because the 19.3\,GB of weights are read from the network disk at 132\,MB/s,
+close to the 125\,MB/s baseline EBS throughput that AWS lists for this instance
+type. Even the
+CPU-side stages are slow (58\s), because Python's modules are also read from
+that disk.
+
+\paragraph{Shipping compile caches.} The compiled kernels are small: Triton's
+cache is 69\,MB and FlashInfer's 5\,MB. We pack them on one machine and unpack
+them on another before launching vLLM. In a first round of measurements, with
+files in memory and one run per condition, simply copying the caches only
+brought a start from 255 to 142\s: Triton reused its cache, but FlashInfer
+rebuilt its module, taking 83\s. FlashInfer builds with
+ninja, which rebuilds any target whose source files are newer than the recorded
+build, and the second machine had installed the package 38 minutes after the
+first machine built its module. Setting the modification times of the
+installed FlashInfer and TVM-FFI package files to a date before the shipped
+build made the module acceptable, and the start dropped to 61\s. This failure is silent: nothing in vLLM's log says that a
+shipped cache was rejected; the start is simply slower. With the timestamps
+fixed, shipped caches cut the profile run from 152 to 13\s and a newly booted
+start from 376 to 215\s. On a restart, a replica with shipped caches is as fast
+as one that compiled its own (53.1\s against 53.2\s), so the shipped caches are
+complete.
+% Sources: results/coldstart_summary.md (first attempt), results/coldstart2/summary.md.
+
+\paragraph{Storage and overlap.} With compilation gone, loading weights from
+the network disk is two thirds of the start. Keeping the model on the local NVMe
+disk raises the read rate to about 390\,MB/s and brings the start to 119\s. The
+remaining 51\s of loading can be hidden: if a helper process starts reading the
+weight files into memory at the moment of launch, the read overlaps the 44\s
+of CPU-side initialization, and the loading stage shrinks to 9\s, for a total of
+78\s. The same overlap does not help on the network disk (209\s instead of
+215\s): there the background read competes with the server's own Python
+imports for the same 132\,MB/s, and the API server's imports grow from 21 to
+157\s. Overlap only helps when the disk has throughput to spare.
+
+\paragraph{What recent systems target.} \Cref{tab:targets} places recent
+cold-start systems on these stages. Systems that move weights faster, or avoid
+fetching them, attack the stage that dominates when weights come from remote
+or slow storage; with the model on local disk, simple overlap already hides
+most of it. Medusa~\citep{zeng2025medusa} materializes KV-cache profiling and
+CUDA graph capture offline, and Foundry~\citep{liu2026foundry} graph capture.
+vLLM~0.34 already ships a saved start-up plan that skips the memory profiling.
+Enabling it saved 0.7\s (53.1 to 52.4\s): the profile run still executes,
+because it is also where vLLM compiles the model for the largest batch, so the
+time moves to the next stage and does not disappear. CUDA graph capture,
+Medusa's other target, takes 8\s. Skipping graph capture altogether
+(\texttt{--enforce-eager}) removes those 8\s and gives a 46\s restart, but the
+profile run still takes 10\s and every decode step becomes slower, which we do
+not quantify here. Closest to our cache shipping is
+Cairn~\citep{kim2026cairn}, in which the first server to start a model publishes
+its \texttt{torch.compile} and Triton artifacts to a CXL memory pool shared by
+the cluster. Our measurements say that no shared-memory hardware is needed: the
+caches are 74\,MB of files that can be copied, or baked into a machine image,
+provided the timestamp condition above holds. Cairn reports 24\s of compilation
+in a 74\s start (Qwen2.5-7B, vLLM~0.20); we measure 152\s of 376\s, so in our
+setting the stage is several times larger and removing it matters more.
+
+\begin{table*}[t]
+  \caption{Start-up stages, their cost on a newly booted machine in our
+  setting, and the systems that target them (\cref{sec:related}). ``Best'' is
+  shipped caches with the model on local NVMe read in the background; the
+  measures in italics are evaluated in this paper.}
+  \label{tab:targets}
+  \small
+  \setlength{\tabcolsep}{8pt}
+  \centering
+  \begin{tabular}{@{}lrrl@{}}
+    \toprule
+    Stage & stock (s) & best (s) & targeted by \\
+    \midrule
+    Fetch from remote storage & --- & --- & ServerlessLLM, HydraServe, FaaScale \\
+    Read and load weights & 145 & 9 & BlitzScale, DeepServe, Cairn; \emph{overlap} \\
+    Profile run (KV sizing) & \multirow{2}{*}{152} & \multirow{2}{*}{13} & Medusa, Aegaeon, Cairn; \emph{vLLM plan} \\
+    JIT kernel compilation & & & Cairn; \emph{shipped caches} \\
+    CUDA graph capture & 14 & 8 & Medusa, Foundry \\
+    CPU-side initialization & 58 & 44 & DeepServe, Aegaeon, Cairn, InstantInfer \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\paragraph{The new bottleneck.} After these measures, CPU-side initialization
+is the largest part of a start: 44 of 78\s (57\%) on a newly booted machine and
+27 of 53\s (52\%) on a restart. During this time the GPU is idle. This agrees
+with \citet{kabakibo2026breaking}, who found vLLM's start-up
+mostly CPU-bound on an earlier version.
+\Cref{tab:cpu} splits it using the timestamps in vLLM's log. Python imports
+are paid twice, because vLLM's API server and its engine are separate
+processes: 7.7\s in the API server and 6.9\s again in the engine process. In
+between, the API server spends 9.9\s building the model configuration,
+tokenizer and input processors before it launches the engine at all, so the two
+processes initialize one after the other, not side by side. On a newly booted
+machine the same steps take 17\s longer, almost all of it in imports and
+configuration, because the Python environment is read from the network disk
+even when the weights are on NVMe. Finally, the API server warms up the
+model's multimodal input processor for 11\s although our requests are text
+only; this runs beside the engine's imports, so it is not on the critical path,
+but it competes for the machine's four vCPUs.
+
+\begin{table}[t]
+  \caption{CPU-side initialization, from vLLM's log (mean of 4 starts with
+  shipped caches).}
+  \label{tab:cpu}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    Step (seconds) & restart & new machine \\
+    \midrule
+    API server: Python imports & 7.7 & 20.8 \\
+    API server: config, tokenizer, processors & 9.9 & 12.9 \\
+    Engine process: Python imports & 6.9 & 7.0 \\
+    Engine: CUDA context, model object & 2.9 & 3.5 \\
+    \midrule
+    Until weights start loading & 27.4 & 44.2 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+% Source: log timestamps in results/coldstart2/gpu*/breakdown/shipped_warm_*.json and
+% shipped_cold_nvme_prefetch_*.json (lines startup.py:38, numa_utils.py, core.py:153,
+% model_runner.py:412).
+
+None of this work depends on the request load, and little of it on the GPU, so
+it can be removed, and recent systems show how. \Cref{tab:cpu} says what each
+approach could save here. Running initialization steps concurrently, as
+InstantInfer does~\citep{yuan2026instantinfer}, could overlap the engine's 7\s
+of imports with the API server's. Keeping the Python environment on local disk,
+or reading it ahead like the weights, would save up to 13\s of imports on a
+newly booted machine. Processes that have already imported their modules
+(DeepServe's pre-warmed engines~\citep{hu2025deepserve}, Cairn's template
+process~\citep{kim2026cairn}) or engine components kept across models
+(Aegaeon~\citep{xiang2025aegaeon}) would remove most of the 27\s. We did not
+build these; the measurements say that they, and not faster weight loading or
+state restoration, are where the next seconds are in this setting.
+
+% ============================================================================
+\section{A Real Scale-Out}
+\label{sec:scaleout}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/scaleout.pdf}
+  \caption{TTFT of every request during a real scale-out from one replica to
+  two behind llm-d. Load steps from 1.5 to 5.1 requests/s at 60\s; the dashed
+  line is the 1\s target.}
+  \label{fig:scaleout}
+\end{figure}
+
+\begin{table}[t]
+  \caption{Real scale-outs (two runs per condition, 2,200 requests each):
+  stock vLLM against shipped compile caches on replica~1. ``Slow'' is TTFT
+  above 1\s.}
+  \label{tab:scaleout}
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    Replica 1 & start (s) & slow & p99 TTFT (s) & max queue \\
+    \midrule
+    Stock & 147, 147 & 21\%, 22\% & 3.1, 3.3 & 30, 28 \\
+    Shipped & 57, 56 & 3\%, 7\% & 1.3, 1.5 & 12, 10 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+% Source: results/autoscale_gpu/summary.md
+
+Does a faster start matter to users? We start with only replica~0 behind
+llm-d. The load generator sends 1.5 requests/s for 60\s and then 5.1 requests/s,
+more than one replica can serve within a second (\cref{sec:routing}). A threshold autoscaler
+polls replica~0's queue every 2\s; when more than four requests wait at two
+polls in a row, it starts vLLM on replica~1, which llm-d adds once it answers.
+\Cref{fig:scaleout} and \cref{tab:scaleout} compare stock vLLM with shipped
+compile caches on replica~1.
+
+The autoscaler fired at 76--77\s in all four runs. With stock vLLM, replica~1
+took 147\s to start, of which 79\s was compilation; for those 147\s every request
+queued on replica~0, and 21--22\% of all requests in the run had to wait more
+than a second for their first token. With shipped caches, replica~1 started in
+57\s, and only 3--7\% did. In these runs vLLM's FlashInfer sampling kernels were
+disabled (vLLM's log says no compiler was on the server's path), and replica~1
+had started before, so its files were in memory; both make the stock start
+shorter than the newly booted start in \cref{sec:anatomy}.
+
+% ============================================================================
+\section{An Engine-Step Simulator, Validated}
+\label{sec:sim}
+
+The real testbed has two GPUs. To ask how start-up time changes the cost of
+autoscaling a fleet over a day, we need a simulator, and its answers are only
+as good as its model of a replica under load. Near saturation, small errors in
+a replica's capacity become large errors in queueing delay. We therefore model
+the engine at the level at which vLLM makes decisions, the engine step, and
+validate the model at three levels: against vLLM's own scheduler log, against
+client-side latency, and against the real scale-outs.
+
+\subsection{Model}
+\label{sec:sim:model}
+
+Each simulated replica runs vLLM's scheduling loop. In each step, running
+requests receive one decode token each, then prefill chunks are handed out in
+arrival order until the 2,048-token budget is spent; chunks end on 576-token
+block boundaries, as vLLM's scheduler does for hybrid models. The next step is
+planned while the current one runs, so a request that arrives during a step
+waits for the step after next. Requests that finish their prompt emit their
+first token at the end of the step. A step takes
+\[ t_{\text{step}} = a + b \cdot (\text{prompt tokens}) + c \cdot (\text{decoding sequences}), \]
+and each request additionally spends a constant time $d$ outside the engine
+(HTTP, tokenization, streaming). The router sees each replica's queue length and
+KV-cache usage as of that replica's last finished step, which is when vLLM
+publishes them. Fleets of replicas sit behind a model of llm-d's picker: the
+prefix score comes from an index of the router's own routing history over
+64-token blocks, the queue score is normalized across replicas, ties are broken
+in turn, and the weights are those of the testbed. The model omits the fourth
+scorer, for requests without a cache match.
+
+\paragraph{Caching rules.}
+\label{sec:sim:rules}
+Prefix reuse follows the hybrid-model rules. Linear-attention state is cached
+only at block boundaries where a chunk ends. The first request of an
+application is cut into chunks of 1,728, 1,152 and 126 tokens, so no chunk ends
+where the shared prefix ends (1,152 tokens). The second request finds no
+reusable state there, but vLLM makes its first chunk stop at that boundary
+(1,152, then 1,728, then 126), which leaves a checkpoint. Only the \emph{third}
+request reuses the prefix (1,152 cached tokens, then chunks of 1,728 and 126). Probing an idle replica confirms this: the first two requests of
+an application take 304 and 320\ms to their first token, and the third and fourth
+222\ms each. Two further rules came from vLLM's scheduler log
+(\cref{sec:sim:log}): (i) a checkpoint can be reused only once the step that
+computes it has returned, so a request whose prefix another request is
+computing waits for that step and then reuses it, rather than computing the
+prefix again; and (ii) cached blocks live in one pool of 1,263 blocks shared by
+the attention group and the three linear-attention groups, where every running
+request holds its attention blocks plus three state blocks, every kept
+checkpoint costs three blocks, and the blocks freed longest ago are overwritten
+first. Both the pool size and the number of groups are printed by vLLM at
+start-up; neither is fitted.
+
+\paragraph{Fitting.} Only the four constants $a,b,c,d$ are fitted, by
+minimizing the error of median and 99th-percentile TTFT on six one-replica
+runs at 1.2 to 6.7 requests/s: $a = 22.4$\ms, $b = 69.3\,\mu$s per prompt token
+(14,425 tokens/s), $c = 0.38$\ms per decoding sequence and $d = 11$\ms.
+Measured directly from 1,719 steps in vLLM's scheduler log, the same
+constants are 21.2\ms, 67.7\,$\mu$s and 0.53\ms.
+
+\subsection{Against vLLM's scheduler log}
+\label{sec:sim:log}
+
+\begin{table}[t]
+  \caption{Feeding vLLM's logged arrivals to the simulator's planner: the share
+  of steps it plans exactly as vLLM did (every request receives the same
+  tokens; 976 and 743 steps), and the requests whose cached tokens match.}
+  \label{tab:planner}
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    & \multicolumn{2}{c}{4.8 req/s} & \multicolumn{2}{c}{5.8 req/s} \\
+    \cmidrule(lr){2-3}\cmidrule(l){4-5}
+    Planner & steps & cached & steps & cached \\
+    \midrule
+    As used (vLLM's values) & 99.8\% & 480/480 & 83.3\% & 597/600 \\
+    No block pool & 77.3\% & 466/480 & 44.3\% & 576/600 \\
+    2 state groups, not 3 & 78.8\% & 474/480 & 47.5\% & 591/600 \\
+    4 state groups, not 3 & 83.6\% & 477/480 & 31.2\% & 582/600 \\
+    Pool 10\% smaller & 93.6\% & 478/480 & 31.2\% & 588/600 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+% Source: results/engine_trace/summary.md
+
+We ran one replica at two loads near its capacity with the logging scheduler
+(\cref{sec:method}) and fed the logged arrivals, in order, to the simulator's
+planner. At 4.8 requests/s, it planned 974 of 976 steps exactly as vLLM did,
+cut 479 of 480 prompts into the same chunks, and gave all 480 requests the same
+cached tokens (\cref{tab:planner}). Under overload (5.8 requests/s) it
+planned 83.3\% of steps identically and 597 of 600 requests got the same cached
+tokens; most of the differences are in how a prompt is split into chunks when
+many prompts share a step. The sensitivity rows show
+that the pool size and group count are pinned down by the log: changing either
+makes agreement much worse, and without the pool the planner agrees on only
+77\% and 44\% of steps.
+
+Summed over each run, the step-time formula accounts for the GPU's busy time
+within 1.5\% (4.8 requests/s) and 2.9\% (5.8 requests/s). Latency is a harsher
+test, because at these loads the GPU is inside a step all of the time and any
+missing capacity accumulates as queueing. Given the moments at which requests
+reached vLLM's scheduler, the simulator's median TTFT at 4.8 requests/s is
+0.96\s against a measured 1.17\s, and its 99th percentile 2.77\s against
+3.52\s. Two gaps explain this. The formula underestimates GPU time slightly, so
+simulated requests wait 345\ms to be planned where real ones wait 506\ms (median).
+And the time a request spends outside the engine (reaching the scheduler, and
+streaming the first token back) is 76\ms at the median under this load (186\ms
+at the 99th percentile), against the model's constant 11\ms.
+
+\subsection{Against client latency}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/validation.pdf}
+  \caption{Simulated against measured median and 99th-percentile TTFT, one
+  point per run and percentile. Grey band: within 20\%. Hollow points are runs
+  used to fit that model.}
+  \label{fig:validation}
+\end{figure}
+
+We replay all 19 real serving runs request by request: the six one-replica runs
+used for fitting, and 13 held-out runs with two replicas behind llm-d or behind
+load-only routing, at 2.3 to 7.8 requests/s
+(\cref{fig:validation}). On the held-out runs, the median absolute error is 5\%
+for median TTFT (worst 11\%) and 8\% for 99th-percentile TTFT (worst 19\%), and
+the share of cached prompt tokens is within 0.4 points at the median (worst 1.0).
+The simulator also counts work as vLLM does: over 18 runs, its number of engine
+steps is within 0.9\% of vLLM's count at the median (worst 4.2\%), although no
+constant was fitted to step counts; and its mean waiting, prefill and decode times
+per request are close to vLLM's own counters (\eg 0.101\s measured against
+0.085\s simulated waiting at 7.8 requests/s on two replicas).
+% Source: results/sim_validation.md
+
+\paragraph{A coarser model fails where it matters.} The left panel of
+\cref{fig:validation} shows a model in which a replica serves one prefill at a
+time and decodes in the background, calibrated on one real run. Its median
+error on the 18 runs it was not fitted to is 29\% (median TTFT) and 31\% (99th
+percentile), and its worst median is $4.2\times$ the measured one: it saturates
+at 4.8 requests/s (4.5\s median TTFT), where vLLM, which batches the prefill
+chunks of several requests with decode tokens in every step, has a median of
+1.07\s. An autoscaling study built on it would buy
+capacity that is not needed.
+
+\paragraph{Limits.} Near saturation, latency is hypersensitive to capacity.
+The same 5.8 requests/s workload, sent to each of our two machines in turn
+(to one through the router, to the other directly and with the logging
+scheduler), took 115.2\s and 118.5\s to complete (2.9\% apart), and its median
+TTFT differed by 23\% (6.75 against 8.28\s). A model cannot be more accurate than
+the testbed is repeatable, so in this regime we trust the simulator for whether
+a replica is overloaded, not for the exact delay.
+
+\subsection{Against the real scale-outs}
+
+\begin{table}[t]
+  \caption{Replaying the real scale-outs in the fleet simulator, which starts
+  replica~1 when the real one started. Errors are simulated minus measured.
+  ``Worst window'' is the highest median TTFT of any 20\s window.}
+  \label{tab:fleet}
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    Run & p50 & p99 & worst window & slow & back $<$1\s \\
+    \midrule
+    Stock 1 & +1\% & $-$3\% & $-$10\% & $-$2 pts & 0\s \\
+    Stock 2 & $-$2\% & $-$12\% & $-$5\% & $-$3 pts & $-$5\s \\
+    Shipped 1 & +2\% & +2\% & +3\% & 0 pts & 0\s \\
+    Shipped 2 & +1\% & $-$12\% & $-$19\% & $-$4 pts & 0\s \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+% Source: results/fleet_validation.md
+
+Finally, we replay the four real scale-outs in the fleet simulator, with nothing
+fitted to them (\cref{tab:fleet}). When replica~1 starts and joins when the real
+one did, the simulated median TTFT is within 2\% and the 99th percentile within
+12\%, and the simulated fleet is back under 1\s within 5\s of the real one. When
+the simulated autoscaler decides for itself with the same rule, it fires at
+74\s, against 76--77\s on the testbed. The simulator tends to underestimate the
+share of slow requests by 0--4 points, mostly because its time outside the
+engine does not grow with load.
+
+% ============================================================================
+\section{Routing on the Testbed}
+\label{sec:routing}
+
+\begin{table}[t]
+  \caption{Two replicas, llm-d's default scorer against load-only routing on
+  the same arrivals (mean of 3 seeds, 480 and 840 requests each; the rate is
+  the mean over seeds).}
+  \label{tab:routing}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lllll@{}}
+    \toprule
+    req/s & Routing & TTFT p50 (s) & TTFT p99 (s) & cached \\
+    \midrule
+    \multirow{2}{*}{4.3} & llm-d & 0.268 & 0.743 & 34.1\% \\
+                       & load-only & 0.328 & 0.807 & 31.6\% \\
+    \midrule
+    \multirow{2}{*}{7.4} & llm-d & 0.417 & 1.275 & 34.6\% \\
+                       & load-only & 0.446 & 1.381 & 34.0\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+% Source: results/routing_gpu/summary.md
+
+How much does the choice of replica matter, compared with the number of
+replicas? One replica holds this workload up to about 3.5 requests/s (median
+TTFT 0.37\s); at 4.8 requests/s its median TTFT is 1.07\s and its queue
+averages 6 requests, and at 5.8 requests/s it is overloaded (7.1\s). With two
+replicas, llm-d's cache-aware scorer lowers median TTFT by 18\% at 4.3
+requests/s and by 7\% at 7.4 requests/s compared with routing on load alone,
+on identical arrivals, and at the lower rate raises the share of cached tokens
+from 31.6\% to 34.1\% (\cref{tab:routing}). The gain is
+modest because the cache is small to begin with: at most 38\% of each prompt can
+be reused, and each application's prefix must be seen twice by a replica before
+it is reused there (\cref{sec:sim:rules}). Adding a replica, by contrast, turns an
+overloaded replica into two that answer in a fraction of a second. For this
+workload, how many replicas are running, and therefore how fast a new one
+starts, matters more than which replica gets each request.
+
+% ============================================================================
+\section{What a Faster Start Buys an Autoscaler}
+\label{sec:autoscale}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/tradeoff.pdf}
+  \caption{Simulated cost against late requests over a two-hour day, for the
+  three measured start-up times. Each point is one setting of a rule (mean of 3
+  seeds); lines join the settings that no other setting of that rule beats on
+  both axes. Numbers in the left panel are fixed fleet sizes.}
+  \label{fig:tradeoff}
+\end{figure*}
+
+\begin{table}[t]
+  \caption{GPU-hours of the cheapest setting of each rule that keeps the given
+  share of first tokens within 1\s, and the change against the cheapest fixed
+  fleet for that target (simulated two-hour day, mean of 3 seeds). A dash means
+  that no setting reaches the target.}
+  \label{tab:autoscale}
+  \footnotesize
+  \setlength{\tabcolsep}{2.5pt}
+  \input{figures/autoscale_table}
+\end{table}
+% Source: results/autoscale_step.csv, via experiments/make_paper_figures.py
+
+With the simulator validated, we ask what each of the three measured start-up
+times of a newly booted replica is worth: 376\s (stock), 215\s (shipped compile
+caches) and 78\s (shipped caches, model on local NVMe read in the background).
+
+\paragraph{Setup.} The workload is a compressed day of two hours: the arrival
+rate rises from 1.5 to 11.5 requests/s and falls back, with a ten-minute burst
+of 5 more requests/s on the way down. Prompts have 2,880 tokens, of which 1,152
+are shared within one of 32 applications, and answers have 200 tokens. A fleet
+of 1 to 14 replicas sits behind the llm-d model; an autoscaler looks at the
+fleet every 15\s. A replica is paid for from launch to stop, so the start-up
+time itself costs GPU time. The target is a first token within 1\s for 99\% of
+requests. We compare three kinds of rule, each over a grid of settings and three
+random seeds (453 simulated days in total):
+\begin{itemize}[leftmargin=*,topsep=2pt,itemsep=1pt]
+\item \emph{Fixed fleet} of 2 to 10 replicas, always on.
+\item \emph{Threshold}, in the style of KEDA and the queue-based rules of
+  LLM serving stacks: add one or two replicas when the mean queue per replica
+  exceeds 1, 2 or 5 requests (at most once a minute); remove one after the
+  replicas have spent less than 10\% or 20\% of their time on prefill for 2, 5
+  or 10 minutes.
+\item \emph{Predictive}: extrapolate the arrival rate one start-up time ahead
+  from its trend over the last two minutes, take the larger of that and the
+  recent peak, and divide by the rate one replica is assumed to hold (1.5 to
+  4 requests/s, optionally with a margin of 1.2 or 1.5); remove a replica after
+  the lower target has held for five minutes. Because it looks one start-up
+  time ahead, a slower start makes it act earlier and provision more.
+\end{itemize}
+
+\paragraph{Results.} \Cref{fig:tradeoff} shows every setting, and
+\cref{tab:autoscale} the cheapest setting of each rule at three targets. We
+report three targets because the comparison is sensitive near 99\%: even ten
+always-on replicas leave 0.4\% of requests late, so 99\% is close to the best
+this workload allows. A fixed
+fleet needs 5 replicas (10.0 GPU-hours) to keep 99\% of first tokens within
+1\s, and 4 replicas (8.0) for 98\%.
+
+With the stock 376\s start, autoscaling does not pay. The cheapest predictive
+setting that reaches 99\% costs 12.2 GPU-hours, 22\% more than the fixed fleet,
+and predictive settings cost 6\% to 33\% more at the other targets: to be ready
+in time the rule must provision for the load six minutes ahead, and it pays
+for every replica while it starts. No setting of the threshold rule reaches
+even 98\%: by the time the queue shows that a replica is needed, the replica
+is six minutes away.
+
+With the 78\s start, both rules beat the fixed fleet at every target: by 9\%
+(threshold) and 6\% (predictive) at 99\%, and by 15\% to 32\% at the looser
+targets. The reactive rule, which needs no forecast and no knowledge of what a
+replica holds, becomes usable. At 215\s the picture is mixed: at 99\% the
+predictive rule still costs 8\% more than the fixed fleet and the threshold
+rule misses the target, while at 98\% and 98.5\% both are cheaper (3\% to 31\%).
+
+Three caveats apply. The day is compressed into two hours, so load changes
+twelve times faster than in a real diurnal cycle; with slower changes, longer
+start-up times would be tolerable, although bursts such as the one in this
+workload do occur at these timescales. The differences near 99\% are small
+relative to the spread over seeds (0.3 to 1.2 GPU-hours). And every replica
+starts in exactly the measured mean time, on a machine that is assumed to be
+available at once.
+
+\paragraph{A pitfall: what ``busy'' means.} A first version of the threshold
+rule measured a replica's utilization as the share of time it spent in an
+engine step. A replica that is only decoding a few long answers is in a step
+all of the time, so the rule never removed a replica. Counting only the part
+of each step that is spent on prefill fixed this. GPU utilization, a common
+autoscaling signal, has the same blind spot: an LLM replica's GPU is busy
+whenever a single request is decoding.
+
+% ============================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Cold start of LLM replicas.}
+ServerlessLLM~\citep{fu2024serverlessllm} keeps checkpoints in multi-tier local
+storage in a format built for fast loading, and places models where a
+checkpoint already is. BlitzScale~\citep{zhang2025blitzscale} and
+FaaScale~\citep{yu2026faascale} load a model over fast networks from machines
+that hold it and serve before loading has finished.
+HydraServe~\citep{lou2026hydraserve} targets public clouds, where fetching
+dominates: it splits a model across servers that fetch in parallel and
+overlaps container, library and CUDA-context start with the fetch.
+Medusa~\citep{zeng2025medusa} materializes KV-cache profiling and CUDA graph
+capture offline; Foundry~\citep{liu2026foundry} does so for CUDA graphs of very
+large models. DeepServe~\citep{hu2025deepserve} pre-warms pods and engines and
+copies weights from a running engine; Aegaeon~\citep{xiang2025aegaeon} reuses
+engine components when a GPU switches between models;
+InstantInfer~\citep{yuan2026instantinfer} runs vLLM's initialization steps
+concurrently. Two works are closest to ours.
+\citet{kabakibo2026breaking} characterize vLLM's start-up in six steps
+across 22 models and build a start-up time predictor; we add a newly booted
+machine, where storage decides two of the stages, a hybrid multimodal model on
+a later engine, the remedies, and what they are worth during a scale-out and
+to an autoscaler. Cairn~\citep{kim2026cairn} shares weights, compile artifacts
+and profiling results through a CXL memory pool and starts replicas from a
+template process; we show that for compile caches plain files suffice, and
+report the timestamp condition under which they are accepted.
+
+\paragraph{Autoscaling and cluster serving.} SpotServe~\citep{miao2024spotserve}
+serves LLMs on preemptible instances and Llumnix~\citep{sun2024llumnix}
+reschedules requests across instances by live migration.
+AIBrix~\citep{aibrix2025} and llm-d~\citep{llmd2026} route on LLM-specific signals
+and autoscale on them; our threshold rule follows that style.
+TokenScale~\citep{lai2025tokenscale} autoscales disaggregated prefill and decode
+instances on a leading indicator and hides start-up latency by letting decoders
+run prefill; \citet{ramani2026queueing} drive an autoscaler with a
+queueing model of a replica. We ask a narrower question: for a given rule, what
+does the start-up time do to its cost?
+
+\paragraph{Routing and prefix caching.} vLLM~\citep{kwon2023vllm} and
+SGLang~\citep{zheng2024sglang} reuse the KV cache of shared prefixes within a
+replica; Preble~\citep{srivatsa2025preble} and Mooncake~\citep{qin2025mooncake}
+schedule requests across replicas to balance cache reuse against load;
+DistServe~\citep{zhong2024distserve} and Splitwise~\citep{patel2024splitwise}
+separate prefill from decode; Agentix~\citep{luo2026agentix} schedules whole
+agentic programs. These systems reason about attention caches, which can be
+reused up to any cached block. We show that for a hybrid model vLLM reuses a
+prefix only from a state checkpoint, and so only from the third request that
+shares it, which lowers what cache-aware routing can gain.
+
+\paragraph{Simulators.} Vidur~\citep{agrawal2024vidur} and
+LLMServingSim~\citep{cho2024llmservingsim,cho2026llmservingsim2} simulate LLM
+serving with profiled execution-time models. BLIS~\citep{guhathakurta2026blis},
+the closest to ours, is a discrete-event simulator of the serving pipeline
+with llm-d routing and analytical step-latency models, with a median
+end-to-end error of 6.7\% over 36 experiments;
+Frontier~\citep{feng2026frontier} covers disaggregated serving. These simulators
+are far more general than ours and are validated on end-to-end metrics. Ours
+covers one engine and one model, but is checked one level deeper, against the
+engine's own scheduling decisions step by step. That check exposed the two
+hybrid-model cache rules, which matching latency alone had not, and the
+simulator also models replica start-up, which the autoscaling question needs.
+% ============================================================================
+\section{Limitations}
+\label{sec:limits}
+
+Our testbed has two GPUs of one type and one model; start-up stages scale
+differently with larger models, tensor parallelism and other GPUs. Both machines
+used the same image and package versions, so we did not test whether shipped
+compile caches survive changes in GPU type, driver or library version; the
+timestamp fix is applied by hand and correctness was checked with successful
+requests, not by comparing outputs. Our serving runs used a synthetic
+shared-prefix workload rather than a production trace, and vLLM's FlashInfer
+sampling kernels were disabled in them (\cref{sec:scaleout}). The autoscaling
+results are simulated, over a synthetic compressed day, with start-up times
+held constant at their measured means; the simulator's time outside the engine
+does not grow with load, which makes it slightly optimistic under overload. Each
+one-replica load was run once, and the two-replica and scale-out conditions two
+or three times. We measured start-up from \texttt{vllm serve} to a healthy
+server and did not
+include the time to boot a machine or start a container.
+
+% ============================================================================
+\section{Conclusion}
+
+With the model on local disk, a new LLM replica's start-up on a current stack
+is dominated not by moving weights but by just-in-time compilation and, once
+that is cached, by CPU-side initialization of the serving stack. Shipping a few
+megabytes of compile caches, keeping weights on local storage and overlapping
+their read with initialization cut a newly booted start from 376 to 78\s, and on
+real GPUs a shorter start directly reduces the requests that wait during a
+scale-out. A simulator that reproduces the engine's scheduler step by step,
+checked against the engine's own log, shows that start-up time decides whether
+autoscaling pays: at 376\s a fixed fleet is cheaper than any rule we tried, and
+at 78\s both a reactive and a predictive rule are cheaper than the fixed fleet.
+The remaining minute of start-up is mostly Python, and removing it is the next
+step.
+
+\section*{Acknowledgements}
+This work began as a course project for CS~2430 at Harvard University; we
+thank Minlan Yu and Weifan Jiang for their feedback.
+% TODO (author): check this disclosure matches how AI was used.
+The author used an AI assistant (Claude, by Anthropic) to help write the code,
+run and analyze the experiments, and draft the text of this paper. The author
+is responsible for its content.
+
+\bibliography{references}
+\bibliographystyle{icml2025}
+
+\end{document}

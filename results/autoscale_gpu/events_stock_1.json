@@ -1,0 +1,1 @@
+{"tag": "stock_1", "trigger_s": 76.5, "ready_s": 223.1, "added_s": 223.3, "startup_s": 146.6, "served_r0": 1570, "served_r1": 630, "rule": {"RATE1": "1.5", "RATE2": "5", "SWITCH": "60", "NREQ": "2200", "SIGNAL": "waiting", "QHI": "4"}}

@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cache-aware router: progress diagrams</title>
+<style>
+  :root {
+    --ink: #111418; --muted: #5b6370; --line: #d5d9e2; --panel: #f4f6fa;
+    --blue: #8dbff8; --blue-d: #2f6fd0; --blue-l: #e3effd;
+    --amber: #f5d07a; --amber-d: #a97512; --amber-l: #fcf3dc;
+    --green: #9ed8b4; --green-d: #23774a; --grey: #cfd4dd; --grey-d: #6b7280;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: var(--ink);
+         font: 16px/1.5 -apple-system, "Inter", "Segoe UI", Helvetica, Arial, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 24px 80px; }
+  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 40px; max-width: 70ch; }
+  .fig { margin: 0 0 72px; }
+  .stepno { font: 12px var(--mono); letter-spacing: 0.14em; color: var(--muted);
+            display: flex; align-items: center; gap: 18px; }
+  .segs { display: flex; gap: 4px; }
+  .segs i { width: 28px; height: 3px; background: var(--line); display: block; }
+  .segs i.on { background: var(--ink); }
+  .fig h2 { font-size: 24px; margin: 8px 0 4px; letter-spacing: -0.01em; min-height: 1.3em; }
+  .sub { color: var(--muted); margin: 0 0 14px; min-height: 3em; max-width: 84ch; }
+  .canvas { background: var(--panel); border: 1.5px solid var(--line); }
+  .canvas svg { display: block; width: 100%; height: auto; }
+  .ctl { display: flex; gap: 10px; margin: 16px 0 14px; }
+  .ctl button { font: 600 17px inherit; padding: 9px 18px; border: 1.5px solid var(--line);
+                background: #f7f8fb; color: var(--ink); cursor: pointer; }
+  .ctl button.play { background: var(--ink); color: #fff; border-color: var(--ink); min-width: 118px; }
+  .ctl button:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--blue-d); outline-offset: 2px; }
+  .tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .tabs button { text-align: left; font: 16px inherit; padding: 10px 14px 12px; background: #fff;
+                 border: 1.5px solid var(--line); color: var(--muted); cursor: pointer; }
+  .tabs button b { font-weight: 400; margin-right: 8px; font-family: var(--mono); font-size: 13px; }
+  .tabs button.cur { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+  .tabs .bar { display: block; height: 3px; background: var(--line); margin-top: 8px; position: relative; }
+  .tabs .bar span { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--ink); }
+  .src { font: 12px var(--mono); color: var(--muted); margin-top: 10px; }
+
+  svg text { font-family: -apple-system, "Inter", "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--ink); }
+  svg .m { font-family: var(--mono); font-size: 13px; }
+  svg .ms { font-family: var(--mono); font-size: 11.5px; fill: var(--muted); }
+  svg .cap { font-family: var(--mono); font-size: 12px; letter-spacing: 0.12em; fill: var(--muted); }
+  svg .h { font-size: 17px; font-weight: 700; }
+  svg .big { font-size: 30px; font-weight: 700; }
+  svg .bl { fill: var(--blue-d); } svg .am { fill: var(--amber-d); } svg .gr { fill: var(--green-d); }
+  svg [data-from], svg [data-only], svg [data-until] { transition: opacity .45s ease; }
+  svg .off { opacity: 0; pointer-events: none; }
+  svg [data-hl] { transition: opacity .45s ease, stroke-width .3s ease; }
+  svg .dim { opacity: .28; }
+  @media (prefers-reduced-motion: reduce) { svg * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Cache-aware router: where the project stands</h1>
+<p class="lede">Three step-through diagrams of what exists as of 19 November: how a request is routed, what the real trace showed, and where a new replica spends its start-up time. Press Play, or click a step.</p>
+
+<!-- ============================ FIGURE 1 ============================ -->
+<section class="fig" id="f1" aria-label="How one request is routed">
+  <div class="stepno"><span class="n"></span><span class="segs"></span></div>
+  <h2></h2><p class="sub"></p>
+  <div class="canvas">
+  <svg viewBox="0 0 960 430" role="img">
+    <title>How one request is routed</title>
+    <desc>A prompt is cut into blocks and fingerprinted. The router looks the fingerprints up in its index, combines the match with each replica's queue into a score, and forwards the request to the replica with the highest score.</desc>
+    <defs><marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="context-stroke" stroke-width="1.6"/></marker></defs>
+
+    <text class="cap" x="30" y="38">REQUEST</text>
+    <text class="ms" x="30" y="58">prompt, 96 tokens = 6 blocks of 16</text>
+    <g>
+      <rect x="30"  y="72" width="34" height="34" fill="var(--blue)" stroke="#fff"/>
+      <rect x="64"  y="72" width="34" height="34" fill="var(--blue)" stroke="#fff"/>
+      <rect x="98"  y="72" width="34" height="34" fill="var(--blue)" stroke="#fff"/>
+      <rect x="132" y="72" width="34" height="34" fill="var(--blue)" stroke="#fff"/>
+      <rect x="166" y="72" width="34" height="34" fill="var(--amber)" stroke="#fff"/>
+      <rect x="200" y="72" width="34" height="34" fill="var(--amber)" stroke="#fff"/>
+      <text class="ms bl" x="30" y="124">shared prefix</text>
+      <text class="ms am" x="166" y="124">unique tail</text>
+    </g>
+
+    <g data-from="2">
+      <text class="cap" x="30" y="166">FINGERPRINTS</text>
+      <text class="ms" x="30" y="186">each one covers everything before it</text>
+      <g class="m">
+        <rect x="30"  y="198" width="34" height="26" fill="#fff" stroke="var(--blue-d)"/><text x="47"  y="216" text-anchor="middle" class="m bl">h1</text>
+        <rect x="64"  y="198" width="34" height="26" fill="#fff" stroke="var(--blue-d)"/><text x="81"  y="216" text-anchor="middle" class="m bl">h2</text>
+        <rect x="98"  y="198" width="34" height="26" fill="#fff" stroke="var(--blue-d)"/><text x="115" y="216" text-anchor="middle" class="m bl">h3</text>
+        <rect x="132" y="198" width="34" height="26" fill="#fff" stroke="var(--blue-d)"/><text x="149" y="216" text-anchor="middle" class="m bl">h4</text>
+        <rect x="166" y="198" width="34" height="26" fill="#fff" stroke="var(--amber-d)"/><text x="183" y="216" text-anchor="middle" class="m am">h5</text>
+        <rect x="200" y="198" width="34" height="26" fill="#fff" stroke="var(--amber-d)"/><text x="217" y="216" text-anchor="middle" class="m am">h6</text>
+      </g>
+      <path d="M47 106V196 M81 106V196 M115 106V196 M149 106V196 M183 106V196 M217 106V196" stroke="var(--grey-d)" stroke-width="1" stroke-dasharray="3 3" fill="none" data-only="2"/>
+    </g>
+
+    <rect x="290" y="28" width="330" height="374" fill="none" stroke="var(--grey-d)" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text class="cap" x="306" y="52">ROUTER</text>
+    <path d="M240 211H284" stroke="var(--ink)" stroke-width="1.6" fill="none" marker-end="url(#a1)" data-from="3"/>
+
+    <g data-from="3">
+      <text class="h" x="306" y="88">Prefix index</text>
+      <text class="ms" x="306" y="106">what the router believes each replica holds</text>
+      <text class="m" x="306" y="136">replica 0</text>
+      <g>
+        <rect x="390" y="120" width="30" height="24" fill="var(--blue)" stroke="#fff"/><rect x="420" y="120" width="30" height="24" fill="var(--blue)" stroke="#fff"/>
+        <rect x="450" y="120" width="30" height="24" fill="var(--blue)" stroke="#fff"/><rect x="480" y="120" width="30" height="24" fill="var(--blue)" stroke="#fff"/>
+        <rect x="510" y="120" width="30" height="24" fill="#fff" stroke="var(--grey)"/><rect x="540" y="120" width="30" height="24" fill="#fff" stroke="var(--grey)"/>
+        <rect x="510" y="120" width="30" height="24" fill="var(--amber)" stroke="#fff" data-from="6"/><rect x="540" y="120" width="30" height="24" fill="var(--amber)" stroke="#fff" data-from="6"/>
+      </g>
+      <text class="m bl" x="580" y="137">4/6</text>
+      <text class="m" x="306" y="172">replica 1</text>
+      <g>
+        <rect x="390" y="156" width="30" height="24" fill="#fff" stroke="var(--grey)"/><rect x="420" y="156" width="30" height="24" fill="#fff" stroke="var(--grey)"/>
+        <rect x="450" y="156" width="30" height="24" fill="#fff" stroke="var(--grey)"/><rect x="480" y="156" width="30" height="24" fill="#fff" stroke="var(--grey)"/>
+        <rect x="510" y="156" width="30" height="24" fill="#fff" stroke="var(--grey)"/><rect x="540" y="156" width="30" height="24" fill="#fff" stroke="var(--grey)"/>
+      </g>
+      <text class="m" x="580" y="173">0/6</text>
+    </g>
+
+    <g data-from="5">
+      <text class="h" x="306" y="232">Score  S = H − α·Q</text>
+      <text class="ms" x="306" y="250">H = matched share, Q = queue share, α = 1</text>
+      <rect x="306" y="264" width="298" height="40" fill="var(--blue-l)" stroke="var(--blue-d)" stroke-width="1.5"/>
+      <text class="m" x="318" y="289">replica 0   0.67 − 0.25 =</text><text class="m bl" x="548" y="289" font-weight="700">0.42</text>
+      <rect x="306" y="312" width="298" height="40" fill="#fff" stroke="var(--grey)"/>
+      <text class="m" x="318" y="337">replica 1   0.00 − 0.06 =</text><text class="m" x="540" y="337">−0.06</text>
+      <text class="ms" x="306" y="378">llm-d's version: 3·prefix + 2·queue + 2·kv headroom</text>
+    </g>
+
+    <g>
+      <rect x="670" y="40" width="262" height="160" fill="var(--blue-l)" stroke="var(--blue-d)" stroke-width="1.5" stroke-dasharray="6 5" data-hl="6"/>
+      <text class="cap bl" x="684" y="64">REPLICA 0 · vLLM</text>
+      <text class="ms" x="684" y="88">KV cache</text>
+      <rect x="684" y="96" width="30" height="24" fill="var(--blue)" stroke="#fff"/><rect x="714" y="96" width="30" height="24" fill="var(--blue)" stroke="#fff"/>
+      <rect x="744" y="96" width="30" height="24" fill="var(--blue)" stroke="#fff"/><rect x="774" y="96" width="30" height="24" fill="var(--blue)" stroke="#fff"/>
+      <rect x="804" y="96" width="30" height="24" fill="#fff" stroke="var(--grey)"/><rect x="834" y="96" width="30" height="24" fill="#fff" stroke="var(--grey)"/>
+      <rect x="804" y="96" width="30" height="24" fill="var(--amber)" stroke="#fff" data-from="6"/><rect x="834" y="96" width="30" height="24" fill="var(--amber)" stroke="#fff" data-from="6"/>
+      <g data-from="4">
+        <text class="ms" x="684" y="150">queue 4 of 16</text>
+        <circle cx="692" cy="170" r="7" fill="var(--grey-d)"/><circle cx="714" cy="170" r="7" fill="var(--grey-d)"/><circle cx="736" cy="170" r="7" fill="var(--grey-d)"/><circle cx="758" cy="170" r="7" fill="var(--grey-d)"/>
+        <circle cx="780" cy="170" r="7" fill="var(--amber-d)" data-from="6"/>
+        <text class="m" x="872" y="175">Q 0.25</text>
+      </g>
+
+      <rect x="670" y="232" width="262" height="160" fill="var(--amber-l)" stroke="var(--amber-d)" stroke-width="1.5" stroke-dasharray="6 5"/>
+      <text class="cap am" x="684" y="256">REPLICA 1 · vLLM</text>
+      <text class="ms" x="684" y="280">KV cache</text>
+      <rect x="684" y="288" width="30" height="24" fill="#fff" stroke="var(--grey)"/><rect x="714" y="288" width="30" height="24" fill="#fff" stroke="var(--grey)"/>
+      <rect x="744" y="288" width="30" height="24" fill="#fff" stroke="var(--grey)"/><rect x="774" y="288" width="30" height="24" fill="#fff" stroke="var(--grey)"/>
+      <rect x="804" y="288" width="30" height="24" fill="#fff" stroke="var(--grey)"/><rect x="834" y="288" width="30" height="24" fill="#fff" stroke="var(--grey)"/>
+      <g data-from="4">
+        <text class="ms" x="684" y="342">queue 1 of 16</text>
+        <circle cx="692" cy="362" r="7" fill="var(--grey-d)"/>
+        <text class="m" x="872" y="367">Q 0.06</text>
+      </g>
+    </g>
+    <path d="M620 284H640V120H664" stroke="var(--blue-d)" stroke-width="2.2" fill="none" marker-end="url(#a1)" data-from="6"/>
+    <text class="ms bl" x="684" y="221" data-from="6">sent here; the index adds h5, h6</text>
+  </svg>
+  </div>
+  <div class="ctl"></div><div class="tabs"></div>
+  <p class="src">router/blocks.py · router/index.py · router/policy.py · numbers in this figure are an illustration, not a measurement</p>
+</section>
+
+<!-- ============================ FIGURE 2 ============================ -->
+<section class="fig" id="f2" aria-label="What the real trace showed">
+  <div class="stepno"><span class="n"></span><span class="segs"></span></div>
+  <h2></h2><p class="sub"></p>
+  <div class="canvas">
+  <svg viewBox="0 0 960 430" role="img">
+    <title>What the real trace showed</title>
+    <desc>On the Mooncake tool-and-agent trace, three system prompts account for most cache reuse and fit on every replica, so routing adds about four points of hit rate, while doubling the replicas halves the tail latency.</desc>
+
+    <g data-until="2">
+      <text class="cap" x="30" y="40">MOONCAKE TOOL &amp; AGENT TRACE · 1 HOUR · 22,845 REQUESTS</text>
+      <text class="ms" x="30" y="62">which system prompt each request starts with</text>
+      <rect x="30"  y="78" width="401" height="46" fill="var(--blue)"/><text class="h" x="42" y="107">prompt A · 45%</text>
+      <rect x="431" y="78" width="363" height="46" fill="var(--amber)"/><text class="h" x="443" y="107">prompt B · 40%</text>
+      <rect x="794" y="78" width="136" height="46" fill="var(--green)"/><text class="h" x="806" y="107">C · 15%</text>
+    </g>
+    <g data-only="1">
+      <text class="big" x="30" y="220">3 system prompts</text>
+      <text class="m" x="30" y="252">cover almost every request in the hour</text>
+      <text class="ms" x="30" y="290">10,175 + 9,203 + 3,449 requests; 18 more start some other way</text>
+    </g>
+    <g data-only="2">
+      <text class="cap" x="30" y="170">EVERY REPLICA HOLDS ALL THREE</text>
+      <text class="ms" x="30" y="190">together they are 18 blocks; one replica's cache holds 90</text>
+      <g>
+        <rect x="30"  y="208" width="200" height="120" fill="#fff" stroke="var(--grey-d)" stroke-dasharray="6 5"/>
+        <rect x="250" y="208" width="200" height="120" fill="#fff" stroke="var(--grey-d)" stroke-dasharray="6 5"/>
+        <rect x="470" y="208" width="200" height="120" fill="#fff" stroke="var(--grey-d)" stroke-dasharray="6 5"/>
+        <rect x="690" y="208" width="200" height="120" fill="#fff" stroke="var(--grey-d)" stroke-dasharray="6 5"/>
+        <text class="ms" x="42" y="228">replica 0</text><text class="ms" x="262" y="228">replica 1</text><text class="ms" x="482" y="228">replica 2</text><text class="ms" x="702" y="228">replica 3</text>
+        <rect x="42" y="242" width="52" height="30" fill="var(--blue)"/><rect x="98" y="242" width="52" height="30" fill="var(--amber)"/><rect x="154" y="242" width="52" height="30" fill="var(--green)"/><rect x="42" y="278" width="164" height="30" fill="#fff" stroke="var(--grey)"/><text class="ms" x="52" y="298">room for ~6 prompts</text>
+        <rect x="262" y="242" width="52" height="30" fill="var(--blue)"/><rect x="318" y="242" width="52" height="30" fill="var(--amber)"/><rect x="374" y="242" width="52" height="30" fill="var(--green)"/><rect x="262" y="278" width="164" height="30" fill="#fff" stroke="var(--grey)"/><text class="ms" x="272" y="298">room for ~6 prompts</text>
+        <rect x="482" y="242" width="52" height="30" fill="var(--blue)"/><rect x="538" y="242" width="52" height="30" fill="var(--amber)"/><rect x="594" y="242" width="52" height="30" fill="var(--green)"/><rect x="482" y="278" width="164" height="30" fill="#fff" stroke="var(--grey)"/><text class="ms" x="492" y="298">room for ~6 prompts</text>
+        <rect x="702" y="242" width="52" height="30" fill="var(--blue)"/><rect x="758" y="242" width="52" height="30" fill="var(--amber)"/><rect x="814" y="242" width="52" height="30" fill="var(--green)"/><rect x="702" y="278" width="164" height="30" fill="#fff" stroke="var(--grey)"/><text class="ms" x="712" y="298">room for ~6 prompts</text>
+      </g>
+      <text class="m" x="30" y="366">so this reuse needs no routing at all</text>
+    </g>
+
+    <g data-only="3">
+      <text class="cap" x="30" y="40">CACHE HIT RATE · 8 REPLICAS</text>
+      <line x1="230" y1="92" x2="900" y2="92" stroke="var(--ink)" stroke-dasharray="5 5"/>
+      <text class="ms" x="230" y="82">0.60 · ceiling with an unlimited cache</text>
+      <text class="m" x="30" y="150">least-loaded</text><rect x="230" y="128" width="434" height="34" fill="var(--grey)"/><text class="h" x="674" y="151">0.39</text>
+      <text class="m" x="30" y="210">llm-d</text><rect x="230" y="188" width="434" height="34" fill="var(--grey)"/><rect x="664" y="188" width="37" height="34" fill="var(--amber)"/><text class="h" x="711" y="211">0.42</text>
+      <text class="m" x="30" y="270">prefix-aware (mine)</text><rect x="230" y="248" width="434" height="34" fill="var(--grey)"/><rect x="664" y="248" width="38" height="34" fill="var(--blue)"/><text class="h" x="712" y="271">0.42</text>
+      <line x1="900" y1="92" x2="900" y2="290" stroke="var(--ink)" stroke-dasharray="5 5"/>
+      <text class="m" x="230" y="330">grey = free, from the three system prompts</text>
+      <text class="m" x="230" y="356">colour = what cache-aware routing adds: about 4 points</text>
+      <text class="ms" x="230" y="390">the rest of the gap to 0.60 is conversation reuse, which this cache size forgets too soon</text>
+    </g>
+
+    <g data-from="4">
+      <text class="cap" x="30" y="40">TTFT p99, SECONDS</text>
+      <text class="cap" x="140" y="76">8 REPLICAS</text>
+      <text class="m" x="30" y="112">least-loaded</text><rect x="230" y="92"  width="414" height="28" fill="var(--grey)"/><text class="h" x="654" y="113">13.8</text>
+      <text class="m" x="30" y="148">llm-d</text>       <rect x="230" y="128" width="369" height="28" fill="var(--amber)"/><text class="h" x="609" y="149">12.3</text>
+      <text class="m" x="30" y="184">prefix-aware</text><rect x="230" y="164" width="405" height="28" fill="var(--blue)"/><text class="h" x="645" y="185">13.5</text>
+      <text class="cap" x="132" y="236">16 REPLICAS</text>
+      <text class="m" x="30" y="272">least-loaded</text><rect x="230" y="252" width="198" height="28" fill="var(--grey)"/><text class="h" x="438" y="273">6.6</text>
+      <text class="m" x="30" y="308">llm-d</text>       <rect x="230" y="288" width="183" height="28" fill="var(--amber)"/><text class="h" x="423" y="309">6.1</text>
+      <text class="m" x="30" y="344">prefix-aware</text><rect x="230" y="324" width="186" height="28" fill="var(--blue)"/><text class="h" x="426" y="345">6.2</text>
+    </g>
+    <g data-only="5">
+      <rect x="700" y="84" width="236" height="118" fill="#fff" stroke="var(--grey-d)" stroke-dasharray="6 5"/>
+      <text class="cap" x="714" y="108">WHICH REPLICA</text><text class="big" x="714" y="150">≈ 10%</text><text class="ms" x="714" y="176">changing the routing policy</text>
+      <rect x="700" y="244" width="236" height="118" fill="var(--blue-l)" stroke="var(--blue-d)" stroke-width="1.5" stroke-dasharray="6 5"/>
+      <text class="cap bl" x="714" y="268">HOW MANY REPLICAS</text><text class="big bl" x="714" y="310">2× faster</text><text class="ms" x="714" y="336">going from 8 to 16</text>
+      <text class="m" x="230" y="394">so the bigger lever is when to add and remove replicas: autoscaling</text>
+    </g>
+  </svg>
+  </div>
+  <div class="ctl"></div><div class="tabs"></div>
+  <p class="src">simulator, one run of one trace, prompts over 32k tokens dropped, uncalibrated A10G cost model · trace: kvcache-ai/Mooncake FAST'25 release</p>
+</section>
+
+<!-- ============================ FIGURE 3 ============================ -->
+<section class="fig" id="f3" aria-label="Where a cold start spends its time">
+  <div class="stepno"><span class="n"></span><span class="segs"></span></div>
+  <h2></h2><p class="sub"></p>
+  <div class="canvas">
+  <svg viewBox="0 0 960 430" role="img">
+    <title>Where a cold start spends its time</title>
+    <desc>A timeline of the stages of starting a new vLLM replica as reported in the HydraServe paper, which parts HydraServe and Medusa shorten, and an empty slot for this project's own measurement.</desc>
+
+    <text class="cap" x="30" y="40">STARTING ONE NEW REPLICA · 44.7 s</text>
+    <text class="ms" x="30" y="60">reported for vLLM, Llama2-7B, one A10 GPU</text>
+    <g>
+      <g data-hl="1"><rect x="30"  y="78" width="170" height="54" fill="var(--grey)" stroke="#fff"/><text class="m" x="38" y="100">container</text><text class="ms" x="38" y="120">8.5 s</text></g>
+      <g data-hl="1"><rect x="200" y="78" width="53"  height="54" fill="#b9c0cc" stroke="#fff"/><text class="ms" x="204" y="120">2.7</text></g>
+      <g data-hl="1"><rect x="253" y="78" width="31"  height="54" fill="var(--grey)" stroke="#fff"/><text class="ms" x="256" y="120">1.6</text></g>
+      <g data-hl="2"><rect x="284" y="78" width="490" height="54" fill="var(--amber)" stroke="#fff"/><text class="m" x="294" y="100">fetch the model</text><text class="ms" x="294" y="120">24.5 s</text></g>
+      <g data-hl="3"><rect x="774" y="78" width="137" height="54" fill="var(--blue)" stroke="#fff"/><text class="m" x="782" y="100">load model</text><text class="ms" x="782" y="120">6.9 s</text></g>
+      <g data-hl="1"><rect x="911" y="78" width="12"  height="54" fill="var(--green)" stroke="#fff"/></g>
+      <text class="ms" x="200" y="150">libraries</text><text class="ms" x="253" y="164">CUDA</text><text class="ms" x="923" y="70" text-anchor="end">first token 0.6</text>
+    </g>
+
+    <g data-only="1">
+      <text class="big" x="30" y="250">about 45 seconds</text>
+      <text class="m" x="30" y="282">before a new replica answers its first request</text>
+      <text class="ms" x="30" y="316">an autoscaler has to decide this far ahead, or users wait</text>
+    </g>
+    <g data-only="2">
+      <path d="M284 140V190H774V140" fill="none" stroke="var(--amber-d)" stroke-width="1.5"/>
+      <text class="big am" x="30" y="250">more than half is the download</text>
+      <text class="m" x="30" y="282">24.5 of 44.7 seconds is fetching the weights</text>
+      <text class="ms" x="30" y="316">HydraServe starts the download early and feeds weights to the GPU as they arrive</text>
+    </g>
+    <g data-only="3">
+      <path d="M774 140V190H911V140" fill="none" stroke="var(--blue-d)" stroke-width="1.5"/>
+      <text class="big bl" x="30" y="250">Medusa works inside this slice</text>
+      <text class="m" x="30" y="282">it saves the KV-cache sizing and CUDA graph capture to disk and reloads them</text>
+      <text class="m" x="30" y="308">in its paper: loading 2.85 s → 1.67 s, about 1.2 s saved</text>
+      <text class="ms" x="30" y="342">that number is for a 4B model on an A100 with weights on fast local disk, a different setup from the bar above</text>
+    </g>
+    <g data-only="4">
+      <text class="cap" x="30" y="206">HYDRASERVE, STEP BY STEP · TIME TO FIRST TOKEN</text>
+      <text class="m" x="30" y="240">vLLM</text>            <rect x="200" y="222" width="664" height="24" fill="var(--grey)"/><text class="m" x="872" y="240">16.6 s</text>
+      <text class="m" x="30" y="272">+ prefetch</text>      <rect x="200" y="254" width="532" height="24" fill="var(--amber)"/><text class="m" x="740" y="272">13.3</text>
+      <text class="m" x="30" y="304">+ streamed load</text> <rect x="200" y="286" width="356" height="24" fill="var(--amber)"/><text class="m" x="564" y="304">8.9</text>
+      <text class="m" x="30" y="336">+ overlap</text>       <rect x="200" y="318" width="336" height="24" fill="var(--amber)"/><text class="m" x="544" y="336">8.4</text>
+      <text class="m" x="30" y="368">+ parallel start</text><rect x="200" y="350" width="224" height="24" fill="var(--blue)"/><text class="m" x="432" y="368">5.6</text>
+      <text class="ms" x="30" y="402">same model and GPU as above, measured in their own test setup</text>
+    </g>
+    <g data-only="5">
+      <text class="cap" x="30" y="206">MY MEASUREMENT · A10G, CURRENT vLLM</text>
+      <text class="m" x="30" y="246">model not downloaded</text><rect x="260" y="228" width="640" height="26" fill="#fff" stroke="var(--grey-d)" stroke-dasharray="6 5"/>
+      <text class="m" x="30" y="286">on disk, not in memory</text><rect x="260" y="268" width="640" height="26" fill="#fff" stroke="var(--grey-d)" stroke-dasharray="6 5"/>
+      <text class="m" x="30" y="326">on disk and in memory</text><rect x="260" y="308" width="640" height="26" fill="#fff" stroke="var(--grey-d)" stroke-dasharray="6 5"/>
+      <text class="ms" x="272" y="246">not measured yet</text><text class="ms" x="272" y="286">not measured yet</text><text class="ms" x="272" y="326">not measured yet</text>
+      <text class="m" x="30" y="372">the timing tool is written and tested; the run waits for the AWS GPU quota</text>
+      <text class="ms" x="30" y="398">the biggest bar here decides which stage is worth attacking</text>
+    </g>
+  </svg>
+  </div>
+  <div class="ctl"></div><div class="tabs"></div>
+  <p class="src">stage times: HydraServe (NSDI '26) Fig. 1 and Fig. 8b · Medusa (ASPLOS '25) §7.3 · as reported in the papers, not measured in this project</p>
+</section>
+</main>
+
+<script>
+const FIGS = {
+  f1: { secs: 4.5, steps: [
+    ["Request", "A request arrives", "The prompt is 96 tokens. The first four blocks are a prefix other requests also start with; the last two are unique to this request."],
+    ["Fingerprint", "Cut into blocks and fingerprint each one", "Every 16 tokens become one block. A block's fingerprint is a hash of its tokens and of the fingerprint before it, so h4 stands for the whole prompt up to block 4."],
+    ["Look up", "Ask the index who has this prefix", "The router walks the fingerprints replica by replica and stops at the first one that is missing. Replica 0 has four of six. Replica 1 has none."],
+    ["Load", "Check how busy each replica is", "A cached prefix is worth less if the replica holding it is backed up. Replica 0 has four requests waiting out of a bound of 16."],
+    ["Score", "One number per replica", "Matched share minus α times queue share. With α = 1, replica 0 still wins because the cache hit outweighs its queue."],
+    ["Forward", "Send it, and remember that you did", "The request goes to replica 0, which now also holds the tail. The router records that in its index so the next request with this prefix finds it."],
+  ]},
+  f2: { secs: 5, steps: [
+    ["Trace", "One hour of real traffic", "Mooncake's tool-and-agent trace has real shared prefixes. Almost every request begins with one of three system prompts."],
+    ["Free reuse", "Those three prompts fit everywhere", "They are small compared with a replica's cache, so after a few minutes every replica holds all three, wherever requests are sent."],
+    ["Hit rate", "Routing adds about four points", "Least-loaded ignores the cache and still gets 0.39. llm-d and the prefix-aware router reach 0.42. The ceiling is 0.60."],
+    ["Latency", "Doubling the replicas halves the tail", "TTFT p99 falls from about 13 seconds on 8 replicas to about 6 on 16, for every policy."],
+    ["So", "The bigger lever is how many replicas", "On this trace, choosing the replica moves p99 by about 10%. Choosing how many replicas moves it by a factor of two. That is the case for autoscaling."],
+  ]},
+  f3: { secs: 5, steps: [
+    ["Stages", "A new replica is not instant", "HydraServe measured each stage of starting vLLM with a 7B model on an A10 GPU. End to end it takes about 45 seconds."],
+    ["Download", "Fetching the model dominates", "More than half of the time goes to getting the weights onto the machine. This is the stage HydraServe attacks first."],
+    ["Medusa", "Medusa targets the engine's own setup", "Medusa removes work vLLM repeats on every start. It is a real saving, but a small slice of the whole on this kind of hardware."],
+    ["HydraServe", "Four techniques, stacked", "Each one removes a few seconds: start the download early, load weights as they arrive, overlap library loading, and split the start across servers."],
+    ["Mine", "What I will measure first", "Nobody has published this breakdown for a current vLLM on an A10G. The plan is to measure it three ways, then choose which stage to work on."],
+  ]},
+};
+
+for (const [id, cfg] of Object.entries(FIGS)) {
+  const root = document.getElementById(id), svg = root.querySelector("svg");
+  const n = cfg.steps.length;
+  const segs = root.querySelector(".segs"), tabs = root.querySelector(".tabs"), ctl = root.querySelector(".ctl");
+  segs.innerHTML = "<i></i>".repeat(n);
+  ctl.innerHTML = '<button class="play" type="button"></button><button type="button" class="prev">‹ Prev</button><button type="button" class="next">Next ›</button>';
+  tabs.innerHTML = cfg.steps.map((s, i) => `<button type="button"><b>${i + 1}</b>${s[0]}<span class="bar"><span></span></span></button>`).join("");
+  const tabBtns = [...tabs.children], bars = tabBtns.map(b => b.querySelector(".bar span"));
+  const playBtn = ctl.querySelector(".play");
+  let step = 1, playing = false, t0 = 0, raf = 0;
+
+  function show(k) {
+    step = k;
+    root.querySelector(".n").textContent = `STEP ${k} OF ${n}`;
+    [...segs.children].forEach((el, i) => el.classList.toggle("on", i < k));
+    root.querySelector("h2").textContent = cfg.steps[k - 1][1];
+    root.querySelector(".sub").textContent = cfg.steps[k - 1][2];
+    svg.querySelectorAll("[data-from]").forEach(el => el.classList.toggle("off", k < +el.dataset.from));
+    svg.querySelectorAll("[data-until]").forEach(el => el.classList.toggle("off", k > +el.dataset.until));
+    svg.querySelectorAll("[data-only]").forEach(el => el.classList.toggle("off", k !== +el.dataset.only));
+    const hl = [...svg.querySelectorAll("[data-hl]")];
+    const active = hl.some(el => +el.dataset.hl === k);
+    hl.forEach(el => el.classList.toggle("dim", active && +el.dataset.hl !== k));
+    tabBtns.forEach((b, i) => { b.classList.toggle("cur", i === k - 1); b.setAttribute("aria-current", i === k - 1 ? "step" : "false"); });
+    bars.forEach((b, i) => b.style.width = i < k - 1 ? "100%" : "0");
+  }
+  function frame(now) {
+    const p = Math.min(1, (now - t0) / (cfg.secs * 1000));
+    bars[step - 1].style.width = (p * 100) + "%";
+    if (p >= 1) {
+      if (step === n) { setPlaying(false); bars[step - 1].style.width = "100%"; return; }
+      show(step + 1); t0 = now;
+    }
+    raf = requestAnimationFrame(frame);
+  }
+  function setPlaying(on) {
+    playing = on; cancelAnimationFrame(raf);
+    playBtn.textContent = on ? "❚❚ Pause" : "▶ Play";
+    if (on) { t0 = performance.now(); raf = requestAnimationFrame(frame); }
+  }
+  function go(k) { setPlaying(false); show(Math.max(1, Math.min(n, k))); bars[step - 1].style.width = "100%"; }
+
+  playBtn.onclick = () => { if (!playing && step === n) show(1); setPlaying(!playing); };
+  ctl.querySelector(".prev").onclick = () => go(step - 1);
+  ctl.querySelector(".next").onclick = () => go(step + 1);
+  tabBtns.forEach((b, i) => b.onclick = () => go(i + 1));
+  show(1); setPlaying(false);
+}
+</script>
+</body>
+</html>

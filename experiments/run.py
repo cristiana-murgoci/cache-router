@@ -129,7 +129,18 @@ def e4() -> list[Job]:
     return jobs
 
 
-EXPERIMENTS = {"e1": e1, "e2": e2, "e3": e3, "e4": e4}
+def e5() -> list[Job]:
+    """E1 again with llm-d's default weighted scheduler as the baseline."""
+    return [
+        _job("e5", pol, seed, sharing=r, rate=rate)
+        for rate in (2.0, 2.6)
+        for r in (0.25, 0.5, 0.75)
+        for pol in ("least-loaded", "llm-d-static-index", "llm-d", "prefix-aware")
+        for seed in SEEDS
+    ]
+
+
+EXPERIMENTS = {"e1": e1, "e2": e2, "e3": e3, "e4": e4, "e5": e5}
 
 
 def _write(path: Path, rows: list[dict[str, str | int | float]]) -> None:

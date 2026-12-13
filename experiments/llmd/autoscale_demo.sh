@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Real autoscaling demo on the two-GPU llm-d testbed, driven from the laptop.
+#
+#   ./autoscale_demo.sh IP0 IP1 stock|shipped RUN_ID OUTDIR
+#
+# The fleet starts with replica 0 only behind llm-d. Load runs at RATE1 req/s
+# (default 1.5) for SWITCH seconds (60), then steps to RATE2 req/s (5) until
+# NREQ requests (2200) have been sent. A threshold autoscaler polls replica 0's
+# queue (vLLM's num_requests_waiting) every 2 s; when it exceeds QHI (4) twice
+# in a row, it starts vLLM on replica 1 and, as soon as replica 1 answers
+# /health, adds it to llm-d's endpoints file (llm-d reloads it live).
+#
+#   stock    replica 1 has no compile caches (stock vLLM, model on disk)
+#   shipped  replica 1 gets replica 0's compile caches, with the package source
+#            dates set earlier so FlashInfer's build tool accepts them
+#
+# Replica 1's machine is already running; "start" means starting the vLLM
+# process, so EC2 boot time is not included in either condition.
+set -uo pipefail
+IP0=$1; IP1=$2; COND=$3; RUN=$4; OUT=$5
+# Load step and scale-out rule; override from the environment.
+RATE1=${RATE1:-1.5}; RATE2=${RATE2:-5}; SWITCH=${SWITCH:-60}; NREQ=${NREQ:-2200}
+SIGNAL=${SIGNAL:-waiting}  # waiting = vLLM's queue; inflight = queue + running requests
+QHI=${QHI:-4}
+export RATE1 RATE2 SWITCH NREQ SIGNAL QHI
+KEY=~/.ssh/cs2430-sim
+KNOWN=${KNOWN_HOSTS:-$HOME/.ssh/known_hosts}
+SSH_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$KNOWN -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ControlMaster=auto -o ControlPath=$HOME/.ssh/cm-%C -o ControlPersist=300 -i $KEY"
+ssh_retry() {  # ssh; if the connection itself fails and ALLOW_IP=1, re-allow this address and try once more
+  local rc
+  ssh $SSH_OPTS "$@"; rc=$?
+  if [ $rc = 255 ] && [ "${ALLOW_IP:-0}" = 1 ]; then
+    "$(dirname "${BASH_SOURCE[0]}")/allow_my_ip.sh" > /dev/null; ssh $SSH_OPTS "$@"; rc=$?
+  fi
+  return $rc
+}
+SSH=ssh_retry
+R1=172.31.90.179
+SP=/home/ubuntu/vllm-env/lib/python3.12/site-packages
+# Restart vLLM on a machine (start_vllm.sh is in both machines' home directory).
+VLLM="./start_vllm.sh ${VLLM_EXTRA:-}"
+reachable() { ssh $SSH_OPTS ubuntu@$1 true 2> /dev/null || ssh_retry ubuntu@$1 true 2> /dev/null; }
+stop_here() { echo "{\"tag\":\"${COND}_${RUN}\",\"error\":\"$1\"}"; exit 1; }
+now() { python3 -c 'import time; print(f"{time.time():.3f}")'; }
+mkdir -p "$OUT"
+tag="${COND}_${RUN}"
+
+reachable $IP0 && reachable $IP1 || stop_here "cannot reach the machines"
+# 1. Replica 1: stop vLLM, set up its caches for the condition. The weight
+#    files are read once so that both conditions start with them in memory.
+$SSH ubuntu@$IP1 "tmux kill-session -t vllm 2>/dev/null; pkill -f '[v]llm serve' 2>/dev/null; sleep 3; rm -rf ~/.triton ~/.cache/flashinfer ~/.cache/vllm"
+if [ "$COND" = shipped ]; then
+  $SSH ubuntu@$IP0 'tar czf - -C ~ .triton .cache/flashinfer .cache/vllm' | $SSH ubuntu@$IP1 'tar xzf - -C ~'
+  $SSH ubuntu@$IP1 "find $SP/flashinfer $SP/tvm_ffi -exec touch -h -d 2026-01-01 {} +"
+else
+  $SSH ubuntu@$IP1 "find $SP/flashinfer $SP/tvm_ffi -exec touch -h {} +"
+fi
+$SSH ubuntu@$IP1 'cat ~/.cache/huggingface/hub/models--Qwen--Qwen3.5-9B/snapshots/*/* > /dev/null'
+
+# 2. Replica 0: fresh vLLM; router with replica 0 only.
+$SSH ubuntu@$IP0 "$VLLM"
+up=0
+for _ in $(seq 1 180); do [ "$($SSH ubuntu@$IP0 'curl -s -o /dev/null -w %{http_code} localhost:8000/health')" = 200 ] && { up=1; break; }; sleep 2; done
+[ $up = 1 ] || stop_here "replica 0 did not become healthy"
+$SSH ubuntu@$IP0 "cd llmd && ENDPOINTS=endpoints_one.yaml ./start_router.sh" > "$OUT/router_$tag.log" 2>&1 \
+  || stop_here "the router did not start"
+sleep 5
+
+# 3. Load: 1.5 req/s for 60 s, then 5 req/s; about 480 s in all.
+LOAD="nohup ~/vllm-env/bin/python ~/loadgen.py --url http://127.0.0.1:8081 --model Qwen/Qwen3.5-9B --n $NREQ --rate $RATE1 --rate2 $RATE2 --switch-at $SWITCH --sharing 0.5 --prompt-words 3000 --max-tokens 64 --seed 7 --out ~/demo_$tag.csv > ~/demo_$tag.summary 2>&1 < /dev/null &"
+t_launch=$(now); $SSH ubuntu@$IP0 "$LOAD"; t_load=$(python3 -c "print($t_launch + 0.6)")
+
+# 4. Autoscaler.
+high=0; lost=0; t_trigger=""; t_ready=""; t_added=""
+timeline="$OUT/timeline_$tag.tsv"; printf "t\twaiting_r0\trunning_r0\tevent\n" > "$timeline"
+loading() { $SSH ubuntu@$IP0 "pgrep -f '[d]emo_$tag.csv' >/dev/null"; [ $? -ne 1 ]; }
+give_up=$(( $(date +%s) + 1800 ))
+while loading && [ "$(date +%s)" -lt "$give_up" ]; do
+  wr=$($SSH ubuntu@$IP0 "curl -s localhost:8000/metrics | awk '/^vllm:num_requests_waiting/{w+=\$2} /^vllm:num_requests_running/{r+=\$2} END{print w+0, r+0}'")
+  if [ -z "$wr" ]; then  # no answer: stop if the machine is gone, otherwise try again
+    lost=$((lost+1)); [ $lost -ge 5 ] && ! reachable $IP0 && stop_here "lost replica 0 during the run"
+    sleep 2; continue
+  fi
+  lost=0
+  w=${wr% *}; w=${w:-0}; r=${wr#* }; r=${r:-0}
+  q=$w; [ "$SIGNAL" = inflight ] && q=$(python3 -c "print($w + $r)")
+  t=$(now); rel=$(python3 -c "print(round($t - $t_load, 1))")
+  ev=""
+  if [ -z "$t_trigger" ]; then
+    if python3 -c "import sys; sys.exit(0 if float('$q') > $QHI else 1)"; then high=$((high+1)); else high=0; fi
+    if [ $high -ge 2 ]; then t_trigger=$t; ev="scale-out: starting vLLM on replica 1"; $SSH ubuntu@$IP1 "$VLLM"; fi
+  elif [ -z "$t_ready" ]; then
+    if [ "$($SSH ubuntu@$IP0 "curl -s -o /dev/null -w %{http_code} http://$R1:8000/health")" = 200 ]; then
+      t_ready=$(now)
+      $SSH ubuntu@$IP0 "sudo cp ~/llmd/endpoints.yaml /etc/epp/endpoints.yaml.tmp && sudo mv /etc/epp/endpoints.yaml.tmp /etc/epp/endpoints.yaml"
+      t_added=$(now); ev="replica 1 ready and added to llm-d"
+    fi
+  fi
+  printf "%s\t%s\t%s\t%s\n" "$rel" "$w" "$r" "$ev" >> "$timeline"
+  [ -n "$t_ready" ] && sleep 5 || sleep 2
+done
+
+# 5. Results.
+served() { $SSH ubuntu@$1 "curl -s localhost:8000/metrics | awk '/^vllm:request_success_total/{s+=\$2} END{print s+0}'"; }
+n0=$(served $IP0); n1=$(served $IP1)
+$SSH ubuntu@$IP0 "curl -s localhost:8000/metrics" > "$OUT/metrics_${tag}_r0.txt"
+$SSH ubuntu@$IP1 "curl -s localhost:8000/metrics" > "$OUT/metrics_${tag}_r1.txt"
+scp -q -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$KNOWN -i $KEY ubuntu@$IP0:demo_$tag.csv ubuntu@$IP0:demo_$tag.summary "$OUT/"
+python3 - "$OUT" "$tag" "$t_load" "${t_trigger:-0}" "${t_ready:-0}" "${t_added:-0}" "${n0:-0}" "${n1:-0}" <<'PY'
+import json, os, sys
+out, tag, t_load, t_trig, t_ready, t_add, n0, n1 = sys.argv[1], sys.argv[2], *map(float, sys.argv[3:])
+rel = lambda t: round(t - t_load, 1) if t else None
+json.dump({"tag": tag, "trigger_s": rel(t_trig), "ready_s": rel(t_ready), "added_s": rel(t_add),
+           "startup_s": round(t_ready - t_trig, 1) if t_trig and t_ready else None,
+           "served_r0": int(n0), "served_r1": int(n1),
+           "rule": {k: os.environ.get(k) for k in ("RATE1", "RATE2", "SWITCH", "NREQ", "SIGNAL", "QHI")}},
+          open(f"{out}/events_{tag}.json", "w"))
+print(json.dumps(json.load(open(f"{out}/events_{tag}.json"))))
+PY
+# Scale back in for the next run.
+$SSH ubuntu@$IP1 "tmux kill-session -t vllm 2>/dev/null" || true

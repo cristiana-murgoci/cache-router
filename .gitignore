@@ -1,6 +1,6 @@
 __pycache__/
 *.pyc
-results/*.csv
+# LaTeX build files (report, paper, talk)
 report/*.aux
 report/*.log
 report/*.out
@@ -8,6 +8,30 @@ report/*.blg
 report/*.bbl
 report/*.fls
 report/*.fdb_latexmk
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.blg
+paper/*.bbl
+paper/*.fls
+paper/*.fdb_latexmk
+talk/*.aux
+talk/*.log
+talk/*.out
+talk/*.fls
+talk/*.fdb_latexmk
+talk/*.nav
+talk/*.snm
+talk/*.toc
+talk/*.vrb
+talk/*.xdv
 .hypothesis/
 .mypy_cache/
 .pytest_cache/
+data/
+third_party/
+.DS_Store
+# Private notes for agents, kept on this laptop only
+HANDOFF.md
+# SSH host keys of the short-lived test machines
+results/gpu_night/known_hosts

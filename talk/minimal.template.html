@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Starting LLM Replicas Faster</title>
+<style>
+  :root { --ink:#16181d; --muted:#7a808c; --line:#e6e8ec; --accent:#257de0; }
+  * { box-sizing: border-box; margin: 0; }
+  html { scroll-snap-type: y mandatory; }
+  body { background: #f1f2f4; color: var(--ink);
+         font-family: "Inter", -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+         -webkit-font-smoothing: antialiased; }
+  .slide { width: 100vw; height: 56.25vw; max-height: 100vh; max-width: 177.78vh; margin: 0 auto;
+           background: #fff; scroll-snap-align: start; position: relative; overflow: hidden;
+           padding: 5.5% 7% 6%; display: flex; flex-direction: column; font-size: 1.55vw; }
+  h1 { font-size: 3.4em; font-weight: 600; letter-spacing: -0.02em; line-height: 1.05; }
+  h2 { font-size: 2.05em; font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; margin-bottom: 1.1em; }
+  p, li { line-height: 1.45; }
+  ul { padding-left: 1.05em; } li { margin: 0.35em 0; } li::marker { color: var(--muted); }
+  b { font-weight: 600; }
+  .sub { font-size: 1.45em; color: var(--muted); margin-top: 0.5em; }
+  .meta { margin-top: auto; color: var(--muted); font-size: 0.95em; }
+  .note { margin-top: auto; padding-top: 0.8em; color: var(--muted); font-size: 0.66em; }
+  .num { position: absolute; right: 3.2%; bottom: 4%; color: var(--muted); font-size: 0.72em; }
+  .row { display: grid; grid-template-columns: 0.9fr 1.25fr; gap: 4%; align-items: center; }
+  .fig { display: flex; justify-content: center; }
+  .fig img { max-width: 100%; max-height: 23vw; object-fit: contain; }
+  .fig.big img { max-height: 25vw; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.92em; }
+  th, td { text-align: left; padding: 0.45em 0.6em 0.45em 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .outline { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3%; }
+  .outline div { border-top: 2px solid var(--ink); padding-top: 0.7em; }
+  .outline b { display: block; margin-bottom: 0.35em; }
+  .outline span { color: var(--muted); font-size: 0.85em; line-height: 1.4; display: block; }
+  .headline { margin-top: auto; font-size: 1.35em; line-height: 1.35; border-left: 3px solid var(--accent); padding-left: 0.8em; }
+  .lead { font-size: 1.2em; }
+  .section { font-size: 0.78em; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); margin-bottom: 0.6em; }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 0.88em; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 6%; }
+  .cols h3 { font-size: 1em; font-weight: 600; color: var(--muted); margin-bottom: 0.3em; text-transform: uppercase; letter-spacing: 0.06em; }
+  @page { size: 13.333in 7.5in; margin: 0; }
+  @media print {
+    html { scroll-snap-type: none; } body { background: #fff; }
+    .slide { width: 13.333in; height: 7.5in; max-width: none; max-height: none; font-size: 18.5px;
+             page-break-after: always; break-after: page; }
+    .fig img { max-height: 2.6in; } .fig.big img { max-height: 2.75in; }
+  }
+</style>
+</head>
+<body>
+
+<section class="slide">
+  <h1 style="margin-top:auto">Starting LLM Replicas Faster</h1>
+  <div class="sub">From cache-aware routing to cold start</div>
+  <div class="meta" style="margin-top:2.5em; margin-bottom:auto">Cristiana Murgoci · CS 2430 · 3 December 2026</div>
+</section>
+
+<section class="slide">
+  <h2>Outline</h2>
+  <div class="outline">
+    <div><b>The problem</b><span>Why a replica that takes minutes to start hurts users and costs money.</span></div>
+    <div><b>Routing</b><span>A two-GPU testbed with llm-d, and why the choice of router mattered less than the number of replicas.</span></div>
+    <div><b>Cold start</b><span>Where the 402 seconds of a first start go, what the papers target, and copying the compile caches.</span></div>
+    <div><b>Limits and next steps</b><span>What one run on identical machines can and cannot show, and what comes next.</span></div>
+  </div>
+  <p class="headline">Copying 74&#8239;MB of compile caches to a new machine cut a replica's start from 255&#8239;s to 61&#8239;s, within 8&#8239;s of a warm restart.</p>
+  <span class="num">2</span>
+</section>
+
+<section class="slide">
+  <div class="section">1 · The problem</div>
+  <h2>A new replica takes minutes; a traffic spike takes seconds</h2>
+  <p class="lead">When traffic rises, an autoscaler adds replicas. Until a new replica answers, requests queue on the replicas already running.</p>
+  <ul style="margin-top:1.2em">
+    <li><b>Users wait</b>, because the time to first token grows while a new replica starts.</li>
+    <li><b>The operator pays either way:</b> either idle GPUs are kept warm as a reserve, or users get slow answers during the spike.</li>
+    <li>On my testbed, the first start on a new machine took <b>402&#8239;s</b>, while a restart on the same machine took <b>53&#8239;s</b>.</li>
+  </ul>
+  <p class="lead" style="margin-top:1.2em">Most of the gap is one-time work that could be done once and reused.</p>
+  <span class="num">3</span>
+</section>
+
+<section class="slide">
+  <div class="section">2 · Routing</div>
+  <h2>A real two-GPU testbed with llm-d</h2>
+  <table style="width:88%">
+    <tr><td style="width:22%">GPUs</td><td>2 × AWS g6e.xlarge, one NVIDIA L40S (46&#8239;GB) each</td></tr>
+    <tr><td>Serving engine</td><td>vLLM 0.34.0, Qwen3.5-9B, one replica per GPU</td></tr>
+    <tr><td>Router</td><td>llm-d endpoint picker + Envoy, no Kubernetes</td></tr>
+    <tr><td>Workload</td><td>240 requests, ~3,000-token prompts, 50% shared prefix, 2 req/s</td></tr>
+    <tr><td>Outcome</td><td>240 served, 0 errors; TTFT p50 0.21&#8239;s, p99 0.43&#8239;s</td></tr>
+    <tr><td>Split</td><td>130 / 111 requests; 29.7% / 28.7% of prompt tokens from cache</td></tr>
+  </table>
+  <ul style="margin-top:1.1em">
+    <li>29% of prompt tokens came from cache, against a ceiling of about 38%, because the model caches in 576-token blocks and only 2 blocks of each 1,500-token shared prefix can be reused.</li>
+    <li>This shows that the testbed works end to end, but not yet that cache-aware routing beats load-only routing.</li>
+  </ul>
+  <p class="note">One run, 22 Nov 2026. No baseline router has been run on the GPUs yet.</p>
+  <span class="num">4</span>
+</section>
+
+<section class="slide">
+  <div class="section">2 · Routing</div>
+  <h2>Routing helped a little; more replicas helped a lot</h2>
+  <div class="row">
+    <table>
+      <tr><th>2 replicas</th><th class="n">cache hit</th><th class="n">worst p99</th></tr>
+      <tr><td>round-robin</td><td class="n">69.8%</td><td class="n">7.6&#8239;s</td></tr>
+      <tr><td>least-loaded</td><td class="n">69.1%</td><td class="n">4.3&#8239;s</td></tr>
+      <tr><td>mine, α = 1</td><td class="n">74.1%</td><td class="n">9.9&#8239;s</td></tr>
+      <tr><td>mine, α = 4</td><td class="n">71.7%</td><td class="n">5.2&#8239;s</td></tr>
+      <tr><td>llm-d weights</td><td class="n">72.6%</td><td class="n">3.9&#8239;s</td></tr>
+    </table>
+    <div class="fig"><img src="../results/figures/bare/sim_replicas_vs_policy.png" alt="TTFT p99 by policy at 8 and 16 replicas"></div>
+  </div>
+  <ul style="margin-top:1em">
+    <li>Every policy reaches between 69% and 74% cache hits.</li>
+    <li>My policy at α = 1 has the best hit rate but the worst tail, because it sends too much work to the replica that holds the cache.</li>
+    <li>Going from 8 to 16 replicas halves the p99, while changing the policy moves it by only about 10%.</li>
+  </ul>
+  <p style="margin-top:0.6em">So how many replicas you have matters more than which one you pick, and I turned to how fast a new replica starts.</p>
+  <p class="note">Table: LLMServingSim, 200 Mooncake requests. Figure: own simulator. One run each.</p>
+  <span class="num">5</span>
+</section>
+
+<section class="slide">
+  <div class="section">3 · Cold start</div>
+  <h2>Where the first 402 seconds go</h2>
+  <div class="fig big"><img src="../results/figures/bare/coldstart_first_start.png" alt="First start on a new machine by cause"></div>
+  <ul style="margin-top:1em">
+    <li>Compiling GPU code for Triton and FlashInfer takes 177&#8239;s, and the result is kept on disk afterwards.</li>
+    <li>Downloading the model takes 153&#8239;s, and everything else takes 73&#8239;s.</li>
+    <li><b>The surprise</b> is that compiling costs more than the download, yet its result is only 74&#8239;MB, and every new machine rebuilds it from scratch.</li>
+  </ul>
+  <p class="note">vLLM 0.34, Qwen3.5-9B, one L40S. First start on a new machine, one run.</p>
+  <span class="num">6</span>
+</section>
+
+<section class="slide">
+  <div class="section">3 · Cold start</div>
+  <h2>The papers' targets are already small in vLLM 0.34</h2>
+  <div class="row">
+    <table>
+      <tr><th>Warm start</th><th class="n">ready after</th></tr>
+      <tr><td>default</td><td class="n">53.2&#8239;s</td></tr>
+      <tr><td>+ saved startup plan</td><td class="n">53.0&#8239;s</td></tr>
+      <tr><td>CUDA graphs alone</td><td class="n">7&#8239;s</td></tr>
+    </table>
+    <div class="fig"><img src="../results/figures/bare/coldstart_warm_stages.png" alt="Stages of a warm start"></div>
+  </div>
+  <ul style="margin-top:1em">
+    <li>vLLM already ships a saved startup plan based on Medusa's idea, but it saved under 1&#8239;s, because the profile run still compiles the model.</li>
+    <li>CUDA graph capture, Medusa's other target, takes only 7&#8239;s.</li>
+    <li>The GPU sits idle for the first 25&#8239;s while Python imports libraries and builds the config.</li>
+    <li>HydraServe targets fetching and loading the model, which I have not attacked yet.</li>
+  </ul>
+  <p class="note"><b>Medusa</b>: Zeng et al., ASPLOS 2025, saves CUDA graphs and KV-cache sizing offline and restores them at start.
+  <b>HydraServe</b>: Lou et al., NSDI 2026, speeds up fetching and loading the model for serverless LLM serving.<br>
+  Warm start repeated four times: 53.1 to 53.4&#8239;s. Startup plan: one run saved, one applied.</p>
+  <span class="num">7</span>
+</section>
+
+<section class="slide">
+  <div class="section">3 · Cold start · Evaluation</div>
+  <h2>Copying 74&#8239;MB of caches: 255&#8239;s down to 61&#8239;s</h2>
+  <div class="fig big"><img src="../results/figures/bare/coldstart_shipping.png" alt="Starting a new replica with and without copied caches"></div>
+  <ul style="margin-top:1em">
+    <li>The baseline is stock vLLM with no caches, which takes 255&#8239;s. A plain copy of the caches only reached 142&#8239;s, because Triton reused its cache but FlashInfer rebuilt its module, which took 83&#8239;s.</li>
+    <li>FlashInfer's build tool, ninja, rebuilds whenever a source file looks newer than the build, and the second machine had installed the package 38 minutes after the first one built the cache.</li>
+    <li>With those source files dated earlier, the start took 61&#8239;s, which is within 8&#8239;s of a warm restart.</li>
+  </ul>
+  <p class="note">Triton 69&#8239;MB + FlashInfer 5&#8239;MB. Same GPU type and software on both machines.</p>
+  <span class="num">8</span>
+</section>
+
+<section class="slide">
+  <div class="section">3 · Cold start · What it buys</div>
+  <h2>A faster start lets an autoscaler use fewer GPUs</h2>
+  <div class="fig big"><img src="../results/figures/bare/autoscale_cost.png" alt="GPU-hours to keep 99% of requests under 1 second, by cold-start time"></div>
+  <ul style="margin-top:1em">
+    <li>To keep 99% of requests under 1&#8239;s, a fixed fleet needs 10 replicas, which is 20.0 GPU-hours over a two-hour day.</li>
+    <li>With a 402&#8239;s start, no threshold setting reached 99%, and the best autoscaler needed 20.0 GPU-hours, no better than the fixed fleet.</li>
+    <li>With the 61&#8239;s start from shipped caches, a threshold autoscaler needed 13.8 GPU-hours: 31% less than the fixed fleet, and 14% less than with stock vLLM's 255&#8239;s start.</li>
+  </ul>
+  <p class="note">Simulation, llm-d routing, calibrated on the L40S testbed (about 12,200 prefill tokens/s, 24&#8239;ms per output token, 650k-token KV cache). Startup times measured. Synthetic two-hour day from 3.6 to 28 requests/s with a burst to 40. Mean ± sd over 3 seeds.</p>
+  <span class="num">9</span>
+</section>
+
+<section class="slide">
+  <div class="section">4 · Limits and next steps</div>
+  <h2>Limits and next steps</h2>
+  <div class="cols">
+    <div>
+      <h3>Limits</h3>
+      <ul>
+        <li>The cache copy was run once per condition, while the warm start was repeated four times.</li>
+        <li>Both machines had the same GPU, image and package versions, so other GPUs and versions are untested.</li>
+        <li>The second machine already had the model on disk, so 61&#8239;s leaves out the 153&#8239;s download.</li>
+        <li>The date fix is done by hand, and correctness was checked with one request per start.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Next</h3>
+      <ul>
+        <li>I will make copying the caches and fixing the dates a step that every new replica runs.</li>
+        <li>I will attack the 153&#8239;s model download.</li>
+        <li>I will build the autoscaler on llm-d and run a baseline router on the GPUs.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="note">Code and results: router/, sim/, experiments/, results/.</p>
+  <span class="num">10</span>
+</section>
+
+
+<section class="slide">
+  <h1 style="margin-top:auto; margin-bottom:auto">Appendix</h1>
+  <span class="num">A</span>
+</section>
+
+<section class="slide">
+  <div class="section">Appendix</div>
+  <h2>A1 · The two cold-start papers</h2>
+  <table>
+    <tr><th style="width:18%"></th><th>Medusa (ASPLOS 2025)</th><th>HydraServe (NSDI 2026)</th></tr>
+    <tr><td>Idea</td><td>Record CUDA graphs and the KV-cache memory size once, offline; restore them at start instead of recomputing</td><td>Prefetch the model, stream weights to the GPU as they arrive, overlap library loading, start across several servers</td></tr>
+    <tr><td>Reported</td><td>Loading phase 42.5% shorter on average (e.g. Qwen1.5-4B, 2.85&#8239;s → 1.67&#8239;s, A100)</td><td>Cold start 1.7–4.7× faster than baselines (Llama2-7B on A10: fetching was 24.5&#8239;s of ~45&#8239;s)</td></tr>
+    <tr><td>Code</td><td>Fork of vLLM 0.3.1 plus a modified PyTorch 2.2; pinned CUDA 12.4 and driver; root, SPDK</td><td>Fork of vLLM 0.4.2; Kubernetes; scripts for Alibaba Cloud</td></tr>
+    <tr><td>In vLLM 0.34</td><td>A saved "startup plan" for the KV-cache size exists (off by default); graph capture is 7&#8239;s</td><td>Not attacked yet in this project</td></tr>
+  </table>
+  <p class="note">Paper numbers are as reported by the authors, on their hardware, not measured here.</p>
+  <span class="num">A1</span>
+</section>
+
+<section class="slide">
+  <div class="section">Appendix</div>
+  <h2>A2 · The 402&#8239;s first start, stage by stage</h2>
+  <table style="width:80%">
+    <tr><th>From → to (vLLM log)</th><th class="n">seconds</th></tr>
+    <tr><td>launch → engine starts</td><td class="n">41.9</td></tr>
+    <tr><td>engine starts → weights start loading (includes the 152.8&#8239;s download)</td><td class="n">157.6</td></tr>
+    <tr><td>loading weights onto the GPU</td><td class="n">3.1</td></tr>
+    <tr><td>weights loaded → KV cache sized (profile run, first-time compiling)</td><td class="n">170.9</td></tr>
+    <tr><td>→ CUDA graphs captured</td><td class="n">15.2</td></tr>
+    <tr><td>→ engine ready → HTTP server ready → first token</td><td class="n">14.0</td></tr>
+  </table>
+  <p style="margin-top:1em">vLLM's "init engine" step: <b>195.9&#8239;s</b> on the first start, <b>19.0&#8239;s</b> on warm starts. The difference, 177&#8239;s, is the one-time compiling.</p>
+  <p class="note">FlashInfer's own log on the first start: "Building JIT module sampling; this can take several minutes on first use."</p>
+  <span class="num">A2</span>
+</section>
+
+<section class="slide">
+  <div class="section">Appendix</div>
+  <h2>A3 · Why the copied cache was rejected</h2>
+  <table style="width:85%">
+    <tr><th>What</th><th>Where</th><th class="n">size</th><th>Copied as is</th></tr>
+    <tr><td>Triton kernels (175 entries)</td><td>~/.triton/cache</td><td class="n">69&#8239;MB</td><td>reused</td></tr>
+    <tr><td>FlashInfer sampling module</td><td>~/.cache/flashinfer</td><td class="n">5&#8239;MB</td><td>rebuilt (83&#8239;s)</td></tr>
+    <tr><td>vLLM startup metadata</td><td>~/.cache/vllm</td><td class="n">20&#8239;KB</td><td>reused</td></tr>
+  </table>
+  <ul style="margin-top:1.1em">
+    <li>FlashInfer builds its module with ninja, which rebuilds any output older than its inputs.</li>
+    <li>First machine built the module at 03:51 UTC. Second machine installed FlashInfer at 04:29 UTC, so its source files looked newer than the copied build.</li>
+    <li>Fix used here: set the modification time of the files under <code>site-packages/flashinfer</code> and <code>tvm_ffi</code> to an earlier date. No new files were written during the 61&#8239;s start.</li>
+  </ul>
+  <p class="note">Both machines: same AMI, same vLLM 0.34.0 and FlashInfer 0.7.3, same GPU (compute capability 8.9).</p>
+  <span class="num">A3</span>
+</section>
+
+<section class="slide">
+  <div class="section">Appendix</div>
+  <h2>A4 · The routing policies compared</h2>
+  <table style="width:88%">
+    <tr><th style="width:20%">Policy</th><th>Score per replica (highest wins)</th></tr>
+    <tr><td>Mine</td><td>S = H − α·Q · H = share of the prompt cached there · Q = queue length / queue bound</td></tr>
+    <tr><td>llm-d default</td><td>3 · prefix match + 2 · queue score + 2 · free KV cache (each from 0 to 1)</td></tr>
+    <tr><td>Least-loaded</td><td>shortest queue</td></tr>
+    <tr><td>Round-robin</td><td>next replica in turn</td></tr>
+  </table>
+  <ul style="margin-top:1.1em">
+    <li>Both cache-aware policies only remember where they sent each prompt; neither reads the replica's real cache.</li>
+    <li>On the real Mooncake trace, most reuse comes from 3 system prompts small enough to sit on every replica, so even least-loaded gets most of it.</li>
+  </ul>
+  <p class="note">llm-d weights from llm-d-router, pkg/epp/config/loader/defaults.go.</p>
+  <span class="num">A4</span>
+</section>
+
+<section class="slide">
+  <div class="section">Appendix</div>
+  <h2>A5 · Testbed and software versions</h2>
+  <table style="width:88%">
+    <tr><td style="width:24%">Machines</td><td>AWS g6e.xlarge: 1 NVIDIA L40S (46&#8239;GB), 4 vCPU, 30&#8239;GB RAM; us-east-1</td></tr>
+    <tr><td>Image</td><td>AWS Deep Learning OSS Nvidia Driver AMI (Ubuntu 22.04), driver 580.126.09</td></tr>
+    <tr><td>Serving</td><td>vLLM 0.34.0, Python 3.12, Qwen/Qwen3.5-9B, max model length 32,768</td></tr>
+    <tr><td>Router</td><td>llm-d endpoint picker (image :main, digest recorded) + Envoy 1.33.2, standalone</td></tr>
+    <tr><td>Timing</td><td>experiments/coldstart.py: launch → /health returns 200 → first streamed token</td></tr>
+    <tr><td>Simulators</td><td>LLMServingSim (RTX 4090 profile, Llama-3.1-8B) and this project's own simulator (uncalibrated cost model)</td></tr>
+  </table>
+  <p class="note">Full logs of every start: results/coldstart/. Router setup: experiments/llmd/.</p>
+  <span class="num">A5</span>
+</section>
+
+<script>
+  const NOTES = /*NOTES*/[];
+  const slides = [...document.querySelectorAll(".slide")];
+  let cur = 0, notesWin = null, t0 = null;
+  function esc(x) { return x.replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"})[c]); }
+  function title(i) { const h = slides[i] && slides[i].querySelector("h1,h2"); return h ? h.textContent : ""; }
+  function show(i) {
+    cur = Math.max(0, Math.min(slides.length - 1, i));
+    slides[cur].scrollIntoView();
+    renderNotes();
+  }
+  function renderNotes() {
+    if (!notesWin || notesWin.closed) return;
+    const d = notesWin.document, n = NOTES[cur];
+    d.getElementById("num").textContent = `Slide ${cur + 1} of ${slides.length}`;
+    d.getElementById("title").textContent = title(cur);
+    d.getElementById("time").textContent = n ? n.time : "";
+    d.getElementById("body").innerHTML = n ? n.paras.map(p => p.cue ? `<p class="cue">${esc(p.text)}</p>` : `<p>${esc(p.text)}</p>`).join("") : '<p class="cue">No script for this slide.</p>';
+    d.getElementById("next").textContent = cur + 1 < slides.length ? "Next: " + title(cur + 1) : "Last slide";
+    d.getElementById("body").scrollTop = 0;
+  }
+  function openNotes() {
+    notesWin = window.open("", "talk-notes", "width=900,height=800");
+    if (!notesWin) { alert("Allow pop-ups for this page to open the notes window."); return; }
+    notesWin.document.open();
+    notesWin.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Speaker notes</title><style>
+      body{margin:0;font-family:-apple-system,"Helvetica Neue",Arial,sans-serif;background:#111;color:#f2f2f2;display:flex;flex-direction:column;height:100vh}
+      header{display:flex;gap:18px;align-items:baseline;padding:16px 24px;border-bottom:2px solid #257de0}
+      #num{color:#7fb3ff;font-weight:700;font-size:20px} #title{flex:1;font-weight:700;font-size:22px} #time{color:#aaa;font-size:18px} #clock{font-variant-numeric:tabular-nums;font-size:26px;font-weight:700;color:#ffd54a}
+      #body{flex:1;overflow:auto;padding:18px 28px} #body p{font-size:30px;line-height:1.5;margin:0 0 20px} .cue{color:#ff8a80;font-style:italic}
+      footer{display:flex;justify-content:space-between;padding:12px 24px;border-top:1px solid #333;color:#aaa;font-size:18px}
+      button{font-size:18px;padding:8px 18px;margin-left:8px}</style></head><body>
+      <header><span id="num"></span><span id="title"></span><span id="time"></span><span id="clock">0:00</span></header>
+      <div id="body"></div>
+      <footer><span id="next"></span><span><button id="prev">‹ Prev</button><button id="nextb">Next ›</button></span></footer>
+      </body></html>`);
+    notesWin.document.close();
+    const d = notesWin.document;
+    d.getElementById("prev").onclick = () => show(cur - 1);
+    d.getElementById("nextb").onclick = () => show(cur + 1);
+    d.addEventListener("keydown", key);
+    t0 = t0 || Date.now();
+    setInterval(() => {
+      if (!notesWin || notesWin.closed) return;
+      const s = Math.floor((Date.now() - t0) / 1000);
+      d.getElementById("clock").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    }, 500);
+    renderNotes();
+  }
+  function key(e) {
+    if (["ArrowDown", "ArrowRight", "PageDown", " "].includes(e.key)) { e.preventDefault(); show(cur + 1); }
+    else if (["ArrowUp", "ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); show(cur - 1); }
+    else if (e.key === "n" || e.key === "N") openNotes();
+    else if (e.key === "r" || e.key === "R") { t0 = Date.now(); }
+  }
+  addEventListener("keydown", key);
+  addEventListener("scroll", () => {
+    const i = slides.findIndex(s => s.getBoundingClientRect().top >= -5);
+    if (i >= 0 && i !== cur && Math.abs(slides[i].getBoundingClientRect().top) < 5) { cur = i; renderNotes(); }
+  });
+</script>
+</body>
+</html>

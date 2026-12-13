@@ -1,0 +1,39 @@
+apiVersion: llm-d.ai/v1
+kind: EndpointPickerConfig
+
+# Baseline for the routing comparison: llm-d's own scheduler with the
+# cache-aware scorers removed. Same plugins and picker as config.yaml, but the
+# profile scores replicas only by load (queue depth and KV-cache use), so a
+# request goes to the least busy replica whatever is in its cache.
+plugins:
+  - name: file-discovery
+    type: file-discovery
+    parameters:
+      path: /etc/epp/endpoints.yaml
+      watchFile: true
+
+  - type: queue-scorer
+  - type: kv-cache-utilization-scorer
+
+  - name: metrics-source
+    type: metrics-data-source
+  - name: metrics-extractor
+    type: core-metrics-extractor
+
+schedulingProfiles:
+  - name: default
+    plugins:
+      - pluginRef: queue-scorer
+        weight: 2
+      - pluginRef: kv-cache-utilization-scorer
+        weight: 2
+
+dataLayer:
+  injectDefaults: false
+  discovery:
+    endpoints:
+      pluginRef: file-discovery
+  sources:
+    - pluginRef: metrics-source
+      extractors:
+        - pluginRef: metrics-extractor

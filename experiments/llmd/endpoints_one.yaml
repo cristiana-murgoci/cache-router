@@ -1,0 +1,8 @@
+# Only replica 0: the starting fleet of the autoscaling demo. The demo's
+# autoscaler adds replica 1 by replacing this file with endpoints.yaml.
+endpoints:
+  - name: vllm-0
+    address: 172.31.82.116
+    port: "8000"
+    labels:
+      model: Qwen/Qwen3.5-9B

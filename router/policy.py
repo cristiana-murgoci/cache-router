@@ -26,6 +26,7 @@ class ReplicaState:
     rid: int
     queue_len: int  # requests waiting or in prefill on this replica
     healthy: bool = True
+    kv_usage: float = 0.0  # fraction of the KV cache held by running requests
 
 
 def eligible(states: Sequence[ReplicaState], max_queue: int) -> list[ReplicaState]:
@@ -163,6 +164,88 @@ class PrefixAware(Policy):
 
     def on_routed(self, replica: int, chain: Sequence[BlockHash]) -> None:
         self.index.record(replica, chain)
+
+
+class LlmdWeighted(Policy):
+    """The weighted-sum scheduler that llm-d runs when given no configuration.
+
+    Reimplemented from llm-d-router (commit be15920, read 2026-11-19):
+    pkg/epp/config/loader/defaults.go and the scorers under
+    pkg/epp/framework/plugins/scheduling/scorer/. For every candidate replica
+
+        score = 3 * prefix + 2 * queue + 2 * kv
+
+    with each term in [0, 1]:
+
+    * prefix: matched blocks / prompt blocks, where the match comes from an
+      index of the router's own routing history only (llm-d's "approximate"
+      producer). It is never corrected from the replica. llm-d hashes
+      64-token blocks, so `block_group` of our 16-token blocks form one.
+    * queue: min-max across candidates, (max_q - q) / (max_q - min_q), and 1
+      for everyone when all queues are equal.
+    * kv: 1 - KV cache utilisation.
+
+    The highest score wins. Ties are broken round-robin among the tied
+    replicas (llm-d's max-score picker), not by lowest id.
+
+    Not from llm-d: candidates are first restricted to eligible replicas
+    (healthy, queue below the bound), because every policy in this project
+    shares the same admission control.
+    """
+
+    name = "llm-d"
+
+    def __init__(self, max_queue: int, n_replicas: int, *, w_prefix: float = 3.0,
+                 w_queue: float = 2.0, w_kv: float = 2.0, block_group: int = 4,
+                 lru_blocks: int = 125_000) -> None:
+        super().__init__(max_queue)
+        if block_group <= 0:
+            raise ValueError("block_group must be positive")
+        if min(w_prefix, w_queue, w_kv) < 0:
+            raise ValueError("weights must be non-negative")
+        self.w_prefix, self.w_queue, self.w_kv = w_prefix, w_queue, w_kv
+        self.block_group = block_group
+        # 31,250 blocks of 64 tokens per replica in llm-d = 125,000 of ours.
+        self.index = PrefixIndex(n_replicas, lru_blocks)
+        self._turn = 0
+
+    def _grouped(self, chain: Sequence[BlockHash]) -> Sequence[BlockHash]:
+        """Only whole llm-d blocks count, so drop a trailing partial group."""
+        return chain[: len(chain) - len(chain) % self.block_group]
+
+    def scores(
+        self, chain: Sequence[BlockHash], states: Sequence[ReplicaState]
+    ) -> dict[int, float]:
+        ok = eligible(states, self.max_queue)
+        if not ok:
+            return {}
+        grouped = self._grouped(chain)
+        total = len(grouped) // self.block_group
+        matched = self.index.match(grouped)
+        qs = [s.queue_len for s in ok]
+        lo, hi = min(qs), max(qs)
+        out: dict[int, float] = {}
+        for s in ok:
+            prefix = (matched[s.rid] // self.block_group) / total if total else 0.0
+            queue = 1.0 if hi == lo else (hi - s.queue_len) / (hi - lo)
+            kv = 1.0 - min(1.0, max(0.0, s.kv_usage))
+            out[s.rid] = self.w_prefix * prefix + self.w_queue * queue + self.w_kv * kv
+        return out
+
+    def choose(
+        self, chain: Sequence[BlockHash], states: Sequence[ReplicaState]
+    ) -> int | None:
+        sc = self.scores(chain, states)
+        if not sc:
+            return None
+        best = max(sc.values())
+        tied = sorted(rid for rid, v in sc.items() if v == best)
+        rid = tied[self._turn % len(tied)]
+        self._turn += 1
+        return rid
+
+    def on_routed(self, replica: int, chain: Sequence[BlockHash]) -> None:
+        self.index.record(replica, self._grouped(chain))
 
 
 def _stable_hash(s: str) -> int:

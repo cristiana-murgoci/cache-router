@@ -1,0 +1,18 @@
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+& & \multicolumn{3}{c}{GPU-hours when the target share is} \\
+\cmidrule(l){3-5}
+Start & Rule & 98\% & 98.5\% & 99\% \\
+\midrule
+--- & fixed fleet & 8.0 & 10.0 & 10.0 \\
+\midrule
+\multirow{2}{*}{376\s} & predictive & 10.6 (+33\%) & 10.6 (+6\%) & 12.2 (+22\%) \\
+ & threshold & --- & --- & --- \\
+\midrule
+\multirow{2}{*}{215\s} & predictive & 7.8 ($-$3\%) & 7.8 ($-$22\%) & 10.8 (+8\%) \\
+ & threshold & 6.9 ($-$13\%) & 6.9 ($-$31\%) & --- \\
+\midrule
+\multirow{2}{*}{78\s} & predictive & 6.8 ($-$15\%) & 6.8 ($-$32\%) & 9.4 ($-$6\%) \\
+ & threshold & 6.7 ($-$16\%) & 7.0 ($-$31\%) & 9.1 ($-$9\%) \\
+\bottomrule
+\end{tabular}

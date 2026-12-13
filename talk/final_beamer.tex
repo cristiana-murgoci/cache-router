@@ -1,0 +1,201 @@
+% Final talk, Beamer metropolis theme.  Build from the talk/ folder:
+%   latexmk -xelatex final_beamer.tex
+% (The earlier Madrid version is kept as final_beamer_madrid.tex.)
+\documentclass[10pt,aspectratio=43]{beamer}
+\usetheme{metropolis}
+\metroset{sectionpage=none, progressbar=frametitle, numbering=fraction, block=fill}
+\usepackage{booktabs}
+% (inputenc not needed with XeLaTeX)
+\graphicspath{{../results/figures/bare/}}
+\setbeamertemplate{itemize items}[circle]
+\setbeamertemplate{navigation symbols}{}
+
+\title[Starting LLM replicas faster]{Starting LLM Replicas Faster}
+\subtitle{From cache-aware routing to cold start}
+\author{Cristiana Murgoci}
+\institute{CS 2430}
+\date{3 December 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Outline}
+  \setbeamertemplate{enumerate items}[ball]
+  \begin{enumerate}
+    \setlength{\itemsep}{0.4ex}
+    \item \textbf{The problem}\\
+          {\small Why a replica that takes minutes to start hurts users and costs money.}
+    \item \textbf{Routing}\\
+          {\small A two-GPU testbed with llm-d, and why the choice of router mattered less than the number of replicas.}
+    \item \textbf{Cold start}\\
+          {\small Where the 402 seconds of a first start go, what the papers target, and copying the compile caches.}
+    \item \textbf{Limits and next steps}\\
+          {\small What one run on identical machines can and cannot show, and what comes next.}
+  \end{enumerate}
+  \vfill
+  \begin{block}{The result in one line}
+    Copying 74\,MB of compile caches to a new machine cut a replica's start
+    from 255\,s to 61\,s, within 8\,s of a warm restart.
+  \end{block}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\section{The problem}
+
+\begin{frame}{A new replica takes minutes; a traffic spike takes seconds}
+  When traffic rises, an autoscaler adds replicas. Until a new replica
+  answers, requests queue on the replicas already running.
+  \bigskip
+  \begin{itemize}
+    \item \textbf{Users wait:} time to first token grows while the replica starts.
+    \item \textbf{The operator pays either way:} for idle GPUs kept warm as a
+          reserve, or in slow answers during the spike.
+    \item On my testbed, the first start on a new machine took \textbf{402\,s};
+          a restart on the same machine took \textbf{53\,s}.
+  \end{itemize}
+  \bigskip
+  Most of the gap is one-time work that could be done once and reused.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\section{Routing}
+
+\begin{frame}{A real two-GPU testbed with llm-d}
+  \small
+  \begin{tabular}{@{}lp{0.68\textwidth}@{}}
+    \toprule
+    GPUs & 2 $\times$ AWS g6e.xlarge, one NVIDIA L40S (46\,GB) each \\
+    Serving engine & vLLM 0.34.0, Qwen3.5-9B, one replica per GPU \\
+    Router & llm-d endpoint picker + Envoy, no Kubernetes \\
+    Workload & 240 requests, $\sim$3,000-token prompts, 50\% shared prefix, 2 req/s \\
+    Outcome & 240 served, 0 errors; TTFT p50 0.21\,s, p99 0.43\,s \\
+    Split & 130 / 111 requests; 29.7\% / 28.7\% of prompt tokens from cache \\
+    \bottomrule
+  \end{tabular}
+  \medskip
+  \begin{itemize}
+    \item 29\% from cache, against a ceiling of about 38\%: the model caches in
+          576-token blocks, so 2 blocks of each 1,500-token shared prefix can be reused.
+    \item Shows the testbed works end to end, not yet that cache-aware routing
+          beats load-only routing.
+  \end{itemize}
+  \vfill
+  {\scriptsize\color{gray} One run, 22 Nov 2026. No baseline router has been run on the GPUs yet.}
+\end{frame}
+
+\begin{frame}{Routing helped a little; more replicas helped a lot}
+  \begin{columns}[T]
+    \begin{column}{0.42\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        2 replicas & cache hit & worst p99 \\
+        \midrule
+        round-robin    & 69.8\% & 7.6\,s \\
+        least-loaded   & 69.1\% & 4.3\,s \\
+        mine, $\alpha=1$ & 74.1\% & 9.9\,s \\
+        mine, $\alpha=4$ & 71.7\% & 5.2\,s \\
+        llm-d weights  & 72.6\% & 3.9\,s \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \includegraphics[width=\linewidth]{sim_replicas_vs_policy.png}
+    \end{column}
+  \end{columns}
+  \medskip
+  \begin{itemize}\small
+    \item Cache hits stay within 69--74\% for every policy.
+    \item My policy at $\alpha=1$ has the best hit rate and the worst tail.
+    \item 8 $\to$ 16 replicas halves p99; changing policy moves it about 10\%.
+  \end{itemize}
+  So I turned to how fast a new replica starts.
+  \vfill
+  {\scriptsize\color{gray} Table: LLMServingSim, 200 Mooncake requests. Figure: own simulator. One run each.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\section{Cold start}
+
+\begin{frame}{Where the first 402 seconds go}
+  \centering
+  \includegraphics[width=0.78\linewidth]{coldstart_first_start.png}
+  \begin{itemize}\small
+    \item Compiling GPU code (Triton, FlashInfer), kept on disk afterwards: 177\,s.
+    \item Downloading the model: 153\,s. Everything else: 73\,s.
+    \item \textbf{The surprise:} compiling costs more than the download, yet its
+          result is only 74\,MB, and every new machine rebuilds it from scratch.
+  \end{itemize}
+  \vfill
+  \raggedright{\scriptsize\color{gray} vLLM 0.34, Qwen3.5-9B, one L40S. First start on a new machine, one run.}
+\end{frame}
+
+\begin{frame}{The papers' targets are already small in vLLM 0.34}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}lr@{}}
+        \toprule
+        Warm start & ready after \\
+        \midrule
+        default & 53.2\,s \\
+        + saved startup plan & 53.0\,s \\
+        CUDA graphs alone & 7\,s \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \includegraphics[width=\linewidth]{coldstart_warm_stages.png}
+    \end{column}
+  \end{columns}
+  \medskip
+  \begin{itemize}\small
+    \item vLLM already ships Medusa's saved startup plan. It saved under 1\,s,
+          because the profile run still compiles the model.
+    \item CUDA graph capture, Medusa's other target, is 7\,s.
+    \item The GPU sits idle for the first 25\,s: Python imports and config.
+    \item HydraServe targets fetching and loading the model, which I have not attacked yet.
+  \end{itemize}
+  \vfill
+  {\scriptsize\color{gray} Warm start repeated four times: 53.1 to 53.4\,s. Startup plan: one run saved, one applied.}
+\end{frame}
+
+\begin{frame}{Copying 74\,MB of caches: 255\,s down to 61\,s}
+  \centering
+  \includegraphics[width=0.70\linewidth]{coldstart_shipping.png}
+  \begin{itemize}\small
+    \item A plain copy only reached 142\,s: Triton reused its cache, but
+          FlashInfer rebuilt its module (83\,s).
+    \item Its build tool, ninja, rebuilds when a source file is newer than the
+          build; the second machine installed the package 38 minutes after the first built it.
+    \item With those files dated earlier: 61\,s, within 8\,s of a warm restart.
+  \end{itemize}
+  \vfill
+  \raggedright{\scriptsize\color{gray} Triton 69\,MB + FlashInfer 5\,MB. Same GPU type and software on both machines.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\section{Limits and next steps}
+
+\begin{frame}{Limits and next steps}
+  \textbf{Limits}
+  \begin{itemize}\small
+    \item One run per condition for the cache copy; the warm start was repeated four times.
+    \item Both machines had the same GPU, image and package versions; other GPUs and versions are untested.
+    \item The second machine already had the model on disk, so 61\,s leaves out the 153\,s download.
+    \item The date fix is done by hand; correctness was checked by one request per start.
+  \end{itemize}
+  \textbf{Next}
+  \begin{itemize}\small
+    \item Make copying the caches and fixing the dates a step every new replica runs.
+    \item Attack the 153\,s model download.
+    \item Build the autoscaler on llm-d, and run a baseline router on the GPUs.
+  \end{itemize}
+  \vfill
+  {\scriptsize\color{gray} Code and results: router/, sim/, experiments/, results/.}
+\end{frame}
+
+\end{document}

@@ -1,0 +1,39 @@
+local NVMe hub: /opt/dlami/nvme/hub
+Traceback (most recent call last):
+  File "<stdin>", line 21, in <module>
+  File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 619, in result_iterator
+    yield _result_or_cancel(fs.pop())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 317, in _result_or_cancel
+    return fut.result(timeout)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 449, in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 401, in __get_result
+    raise self._exception
+  File "/usr/local/lib/python3.12/concurrent/futures/thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<stdin>", line 11, in read
+FileNotFoundError: [Errno 2] No such file or directory: '/opt/dlami/nvme/hub/models--Qwen--Qwen3.5-9B/snapshots/c202236235762e1c871ad0ccb60c8ee5ba337b9a/model.safetensors-00001-of-00004.safetensors'
+shipped_cold_1: ready after 215.07455531900086 s, first token after 215.12544458400043 s
+shipped_warm_1: ready after 53.529417850000755 s, first token after 53.57395688500219 s
+shipped_warm_eager_1: ready after 46.00181552999857 s, first token after 46.07869840700005 s
+plan_save_1: ready after 53.33268945999953 s, first token after 53.37612489499952 s
+plan_apply_1: ready after 52.67817176000062 s, first token after 52.72231436400216 s
+shipped_cold_prefetch_1: ready after 209.29277284800082 s, first token after 209.347763441001 s
+shipped_cold_nvme_1: ready after 172.8086066929991 s, first token after 172.85877697599972 s
+shipped_cold_nvme_prefetch_1: ready after 77.65502204899894 s, first token after 77.70596750599907 s
+stock_warm_1: ready after 219.84786080400045 s, first token after 219.89188492200083 s
+shipped_cold_2: ready after 215.35467191799944 s, first token after 215.40394023099907 s
+shipped_warm_2: ready after 52.98877779899885 s, first token after 53.032514476999495 s
+shipped_warm_eager_2: ready after 45.14476450799884 s, first token after 45.22180918000049 s
+plan_save_2: ready after 53.48037155200109 s, first token after 53.52395945799981 s
+plan_apply_2: ready after 52.32865303399922 s, first token after 52.37207027899967 s
+shipped_cold_prefetch_2: ready after 209.4525664390003 s, first token after 209.50581003600018 s
+shipped_cold_nvme_2: ready after 118.78381461500067 s, first token after 118.83743210800094 s
+shipped_cold_nvme_prefetch_2: ready after 78.51755778299957 s, first token after 78.57076699299978 s
+stock_warm_2: ready after 219.26760146599918 s, first token after 219.31188953299898 s
+stock_cold_2: ready after 375.3469847860015 s, first token after 375.40172466900003 s
+done 07:45:08

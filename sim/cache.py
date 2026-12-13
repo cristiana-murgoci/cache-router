@@ -37,6 +37,11 @@ class LRUBlockCache:
         while len(self._lru) > self.capacity:
             self._lru.popitem(last=False)
 
+    def discard(self, chain: Sequence[BlockHash]) -> None:
+        """Forget these blocks (the owner of the memory evicted them)."""
+        for h in chain:
+            self._lru.pop(h, None)
+
     def contents_lru_order(self) -> list[BlockHash]:
         return list(self._lru)
 

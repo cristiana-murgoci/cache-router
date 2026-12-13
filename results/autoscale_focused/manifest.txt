@@ -1,0 +1,6 @@
+Paired seed-level autoscaling sweep; 5 seeds per configuration.
+Duration_s=7200.0; arrival_rate_max_rps=16.6; slo_s=2.0
+Startups_s=(402.0, 255.0, 61.0); seeds=(11, 22, 33, 44, 55); jobs=105
+Workload: same seeded two-hour rising/falling curve and brief burst as experiments.autoscale; 2048-token prompts, 50% shared prefix.
+Static controls use zero startup because their fleet is provisioned before measurement; reactive/predictive policies use measured startup.
+Startup figures are hardware measurements; all fleet outcomes are simulator estimates with the uncalibrated CostModel.

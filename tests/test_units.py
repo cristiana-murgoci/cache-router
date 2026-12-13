@@ -10,8 +10,8 @@ from hypothesis import strategies as st
 
 from router.blocks import BLOCK_SIZE, chain, chain_from_ids
 from router.index import PrefixIndex
-from router.policy import (ConsistentHash, LeastLoaded, PrefixAware, ReplicaState,
-                           RoundRobin, eligible)
+from router.policy import (ConsistentHash, LeastLoaded, LlmdWeighted, PrefixAware,
+                           ReplicaState, RoundRobin, eligible)
 from sim.cache import LRUBlockCache
 from sim.engine import Outcome
 from sim.metrics import summarize
@@ -178,6 +178,38 @@ def test_prefix_aware_on_routed_updates_index() -> None:
     a = chain_from_ids([5, 6, 7])
     pa.on_routed(1, a)
     assert idx.match(a) == [0, 3]
+
+
+def test_llmd_weighted_scores_match_the_llmd_formula() -> None:
+    p = LlmdWeighted(max_queue=10, n_replicas=3, block_group=4)
+    a = chain_from_ids(list(range(10)))  # 2 whole groups of 4, 2 blocks left over
+    # Nothing known yet, equal queues: prefix 0, queue 1, kv 1 -> 0*3 + 1*2 + 1*2.
+    assert p.scores(a, _states(0, 0, 0)) == {0: 4.0, 1: 4.0, 2: 4.0}
+    p.on_routed(2, a)
+    assert p.index.size(2) == 8  # the partial group is not recorded
+    # Replica 2 holds both groups (prefix 1) but has the longest queue (queue 0).
+    sc = p.scores(a, [ReplicaState(0, 0), ReplicaState(1, 2), ReplicaState(2, 4, kv_usage=0.5)])
+    assert sc == {0: 0 * 3 + 1.0 * 2 + 1.0 * 2, 1: 0 * 3 + 0.5 * 2 + 1.0 * 2,
+                  2: 1.0 * 3 + 0.0 * 2 + 0.5 * 2}
+    # A prompt sharing only the first group matches half of its two groups.
+    b = chain_from_ids([0, 1, 2, 3, 90, 91, 92, 93])
+    assert p.scores(b, _states(0, 0, 0))[2] == 0.5 * 3 + 2 + 2
+    assert p.choose(a, _states(10, 10, 10)) is None
+    with pytest.raises(ValueError):
+        LlmdWeighted(10, 3, block_group=0)
+    with pytest.raises(ValueError):
+        LlmdWeighted(10, 3, w_prefix=-1.0)
+
+
+def test_llmd_weighted_breaks_ties_round_robin_and_respects_eligibility() -> None:
+    p = LlmdWeighted(max_queue=2, n_replicas=3)
+    assert [p.choose((), _states(0, 0, 0)) for _ in range(4)] == [0, 1, 2, 0]
+    full_and_down = [ReplicaState(0, 2), ReplicaState(1, 0, healthy=False), ReplicaState(2, 1)]
+    assert p.choose((), full_and_down) == 2
+    # A cached prefix (worth 3) outweighs the worst queue position (worth 2).
+    a = chain_from_ids(list(range(8)))
+    p.on_routed(1, a)
+    assert p.choose(a, _states(0, 1, 0)) == 1
 
 
 def test_policy_rejects_bad_max_queue() -> None:

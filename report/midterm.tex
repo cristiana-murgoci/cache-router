@@ -9,6 +9,10 @@
 \usepackage{amssymb}
 \usepackage[capitalize,noabbrev]{cleveref}
 
+\makeatletter
+\renewcommand{\Notice@String}{CS 2430 course project midterm report, Harvard University, Fall 2026.}
+\makeatother
+
 \icmltitlerunning{A Cache-Aware Router for Multi-Replica LLM Serving: Midterm Report}
 
 \begin{document}
@@ -68,7 +72,17 @@ about and test.
 Preble~\cite{srivatsa2024preble} schedules prompts across GPUs by combining
 cache reuse and load. SGLang~\cite{zheng2024sglang} ships a cache-aware router
 built on a radix tree, and the vLLM production stack and llm-d offer
-prefix-aware routing options. This project does not claim a new algorithm. Its
+prefix-aware routing options. Three systems read in this course bear on the
+design. Mooncake~\cite{qin2024mooncake} is the closest: its global scheduler
+places each request by weighing KV-cache reuse against instance load, and it
+can also transfer cached state between machines, an alternative to routing
+that this project does not attempt. DistServe~\cite{zhong2024distserve}
+separates prefill from decoding because the two interfere on a shared GPU;
+the simulator here models that interference, and DistServe's goodput under a
+latency objective is a metric planned for the final report.
+Autellix~\cite{luo2025autellix} routes calls from the same agent program to
+the same engine to preserve cache locality, the same idea applied at the
+level of programs rather than prefixes. This project does not claim a new algorithm. Its
 aim is a small router with a single tunable parameter, explicit invariants,
 and an evaluation that reports where cache-aware routing helps and where it
 does not.
@@ -209,10 +223,11 @@ and a tagged release.
 \section*{Use of AI tools}
 % Course policy: AI use in the project must be acknowledged in the report.
 % Cristiana: edit this paragraph so it matches what you want to say.
-The code described in this report (routing core, simulator, experiment and
-plotting scripts) was written with Claude (Anthropic) under my direction, and
-Claude helped draft this report. I am responsible for the content and am
-reviewing and revising the code.
+The problem, the design, the invariants and the evaluation plan in this
+report are mine, and I directed the implementation throughout. The code
+(routing core, simulator, tests, experiment and plotting scripts) was written
+with Claude (Anthropic) under that direction, and Claude helped draft this
+report. I have reviewed all of it and am responsible for the content.
 
 \bibliography{midterm}
 \bibliographystyle{icml2025}
