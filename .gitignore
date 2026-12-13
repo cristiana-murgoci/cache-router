@@ -33,5 +33,6 @@ third_party/
 .DS_Store
 # Private notes for agents, kept on this laptop only
 HANDOFF.md
-# SSH host keys of the short-lived test machines
-results/gpu_night/known_hosts
+# Run state of experiments/llmd/gpu_night.sh: its log, markers, SSH host keys of
+# the short-lived test machines, and the laptop addresses it allowed in
+results/gpu_night/

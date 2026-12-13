@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One run of the routing experiment, on replica 0 from ~/llmd, after the vLLM
 # replicas it uses have been restarted (empty prefix caches, zeroed counters).
-#   ./routing_run.sh llmd|loadonly RATE SEED [REPLICAS]
+#   [RUN_DIR=routing] ./routing_run.sh llmd|loadonly RATE SEED [REPLICAS]
 # Starts the router with the chosen profile over REPLICAS replicas (1 or 2,
 # default 2), replays RATE*120 requests at RATE req/s while sampling every
 # replica's queue once a second, saves each replica's full /metrics page, then
@@ -13,7 +13,7 @@ ARM=$1; RATE=$2; SEED=$3; N=${4:-2}
 ALL="172.31.82.116 172.31.90.179"
 REPLICAS=$(echo $ALL | cut -d' ' -f1-"$N")
 tag=${ARM}_r${RATE}_s${SEED}_n${N}
-OUT=~/routing; mkdir -p $OUT
+OUT=~/${RUN_DIR:-routing}; mkdir -p $OUT  # RUN_DIR keeps reruns apart from earlier runs
 for _ in $(seq 1 240); do  # up to 8 minutes: a replica with no compile caches needs over 6
   ok=0; for ip in $REPLICAS; do [ "$(curl -s -o /dev/null -w '%{http_code}' http://$ip:8000/health)" = 200 ] && ok=$((ok+1)); done
   [ $ok = "$N" ] && break; sleep 2

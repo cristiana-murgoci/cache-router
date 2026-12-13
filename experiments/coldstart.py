@@ -60,6 +60,7 @@ class Timing:
     first_token_s: float | None = None  # launch -> first streamed token
     first_request_s: float | None = None  # first request sent -> its first token
     exit_code: int | None = None
+    launched_epoch: float | None = None  # wall-clock time of the launch, to line up with other clocks
     markers: dict[str, float] = field(default_factory=dict)
     reported: list[tuple[float, str, float]] = field(default_factory=list)
     log: list[tuple[float, str]] = field(default_factory=list)
@@ -126,6 +127,7 @@ def measure(command: Sequence[str], base: str, model: str, *, timeout_s: float =
             prompt: str = "Hello, my name is", poll_s: float = 0.05) -> Timing:
     """Launch `command`, wait until it serves, time one request, stop it."""
     out = Timing(command=list(command))
+    out.launched_epoch = time.time()
     t0 = time.monotonic()
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, errors="replace")

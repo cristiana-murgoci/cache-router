@@ -13,9 +13,15 @@
 #   stock    replica 1 has no compile caches (stock vLLM, model on disk)
 #   shipped  replica 1 gets replica 0's compile caches, with the package source
 #            dates set earlier so FlashInfer's build tool accepts them
+#   best     shipped, plus: the model is downloaded to the local NVMe disk by a
+#            helper from the moment of launch, the Python files are read ahead,
+#            and vLLM runs text-only (--language-model-only). Needs BOOT=1.
 #
-# Replica 1's machine is already running; "start" means starting the vLLM
-# process, so EC2 boot time is not included in either condition.
+# Without BOOT, replica 1's machine is already running and "start" means
+# starting the vLLM process, so EC2 boot time is not included. With BOOT=1
+# (and G1, the instance id, in the environment) replica 1's machine is stopped
+# before the run and the autoscaler starts it: the start then includes the EC2
+# start, the boot, and a page cache that is really empty.
 set -uo pipefail
 IP0=$1; IP1=$2; COND=$3; RUN=$4; OUT=$5
 # Load step and scale-out rule; override from the environment.
@@ -37,6 +43,8 @@ ssh_retry() {  # ssh; if the connection itself fails and ALLOW_IP=1, re-allow th
 SSH=ssh_retry
 R1=172.31.90.179
 SP=/home/ubuntu/vllm-env/lib/python3.12/site-packages
+BOOT=${BOOT:-0}; REGION=${REGION:-us-east-1}
+[ "$COND" = best ] && [ "$BOOT" != 1 ] && { echo '{"error":"COND=best needs BOOT=1"}'; exit 1; }
 # Restart vLLM on a machine (start_vllm.sh is in both machines' home directory).
 VLLM="./start_vllm.sh ${VLLM_EXTRA:-}"
 reachable() { ssh $SSH_OPTS ubuntu@$1 true 2> /dev/null || ssh_retry ubuntu@$1 true 2> /dev/null; }
@@ -46,16 +54,41 @@ mkdir -p "$OUT"
 tag="${COND}_${RUN}"
 
 reachable $IP0 && reachable $IP1 || stop_here "cannot reach the machines"
+# boot_replica1: start the machine, wait for SSH, start vLLM (with the helpers for
+# "best"); writes the EC2 times to $OUT/boot_$tag.json. Runs in the background.
+boot_replica1() {
+  local t_call t_run t_ssh ip
+  t_call=$(now)
+  until aws ec2 start-instances --region $REGION --instance-ids $G1 > /dev/null 2>&1; do sleep 10; done
+  until [ "$(aws ec2 describe-instances --region $REGION --instance-ids $G1 --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null)" = running ]; do sleep 1; done
+  t_run=$(now)
+  ip=$(aws ec2 describe-instances --region $REGION --instance-ids $G1 --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+  until ssh $SSH_OPTS -o ConnectTimeout=2 ubuntu@$ip true 2> /dev/null; do sleep 1; done
+  t_ssh=$(now)
+  if [ "$COND" = best ]; then
+    ssh $SSH_OPTS ubuntu@$ip "./coldstart_breakdown.sh helpers > helpers.log 2>&1; EXTRA_ENV=\"HF_HUB_CACHE=\$(cat hub_dl.path)\" $VLLM --language-model-only"
+  else
+    ssh $SSH_OPTS ubuntu@$ip "$VLLM"
+  fi
+  printf '{"start_call": %s, "running": %s, "ssh": %s, "vllm_started": %s, "ip": "%s"}\n' "$t_call" "$t_run" "$t_ssh" "$(now)" "$ip" > "$OUT/boot_$tag.json"
+}
 # 1. Replica 1: stop vLLM, set up its caches for the condition. The weight
 #    files are read once so that both conditions start with them in memory.
 $SSH ubuntu@$IP1 "tmux kill-session -t vllm 2>/dev/null; pkill -f '[v]llm serve' 2>/dev/null; sleep 3; rm -rf ~/.triton ~/.cache/flashinfer ~/.cache/vllm"
-if [ "$COND" = shipped ]; then
+if [ "$COND" = shipped ] || [ "$COND" = best ]; then
   $SSH ubuntu@$IP0 'tar czf - -C ~ .triton .cache/flashinfer .cache/vllm' | $SSH ubuntu@$IP1 'tar xzf - -C ~'
   $SSH ubuntu@$IP1 "find $SP/flashinfer $SP/tvm_ffi -exec touch -h -d 2026-01-01 {} +"
 else
   $SSH ubuntu@$IP1 "find $SP/flashinfer $SP/tvm_ffi -exec touch -h {} +"
 fi
-$SSH ubuntu@$IP1 'cat ~/.cache/huggingface/hub/models--Qwen--Qwen3.5-9B/snapshots/*/* > /dev/null'
+if [ "$BOOT" = 1 ]; then  # stop replica 1's machine; the autoscaler will start it
+  [ -n "${G1:-}" ] || stop_here "BOOT=1 needs G1"
+  $SSH ubuntu@$IP1 'sync'
+  aws ec2 stop-instances --region $REGION --instance-ids $G1 > /dev/null || stop_here "could not stop replica 1"
+  aws ec2 wait instance-stopped --region $REGION --instance-ids $G1 || stop_here "replica 1 did not stop"
+else
+  $SSH ubuntu@$IP1 'cat ~/.cache/huggingface/hub/models--Qwen--Qwen3.5-9B/snapshots/*/* > /dev/null'
+fi
 
 # 2. Replica 0: fresh vLLM; router with replica 0 only.
 $SSH ubuntu@$IP0 "$VLLM"
@@ -88,7 +121,11 @@ while loading && [ "$(date +%s)" -lt "$give_up" ]; do
   ev=""
   if [ -z "$t_trigger" ]; then
     if python3 -c "import sys; sys.exit(0 if float('$q') > $QHI else 1)"; then high=$((high+1)); else high=0; fi
-    if [ $high -ge 2 ]; then t_trigger=$t; ev="scale-out: starting vLLM on replica 1"; $SSH ubuntu@$IP1 "$VLLM"; fi
+    if [ $high -ge 2 ]; then
+      t_trigger=$t
+      if [ "$BOOT" = 1 ]; then ev="scale-out: starting replica 1's machine"; boot_replica1 & booter=$!
+      else ev="scale-out: starting vLLM on replica 1"; $SSH ubuntu@$IP1 "$VLLM"; fi
+    fi
   elif [ -z "$t_ready" ]; then
     if [ "$($SSH ubuntu@$IP0 "curl -s -o /dev/null -w %{http_code} http://$R1:8000/health")" = 200 ]; then
       t_ready=$(now)
@@ -101,6 +138,8 @@ while loading && [ "$(date +%s)" -lt "$give_up" ]; do
 done
 
 # 5. Results.
+[ -n "${booter:-}" ] && wait "$booter"
+[ -s "$OUT/boot_$tag.json" ] && IP1=$(python3 -c "import json; print(json.load(open('$OUT/boot_$tag.json'))['ip'])")
 served() { $SSH ubuntu@$1 "curl -s localhost:8000/metrics | awk '/^vllm:request_success_total/{s+=\$2} END{print s+0}'"; }
 n0=$(served $IP0); n1=$(served $IP1)
 $SSH ubuntu@$IP0 "curl -s localhost:8000/metrics" > "$OUT/metrics_${tag}_r0.txt"

@@ -6,7 +6,9 @@
 Sends the same kind of workload as sim/workload.py, as real HTTP requests:
 every prompt is [shared prefix of one application | unique tail], applications
 are Zipf-distributed, arrivals are Poisson and everything derives from one
-seed. Requests are sent at their scheduled time whether or not earlier ones
+seed. With `--arrivals FILE` the arrival times are read from FILE instead (one
+offset in seconds per line, e.g. real arrival times from a production trace,
+see experiments/traces.py); the prompts are built the same way. Requests are sent at their scheduled time whether or not earlier ones
 have finished (open loop), with `"stream": true`.
 
 Per request it records the time to the first streamed token (TTFT, measured at
@@ -25,7 +27,7 @@ import json
 import math
 import random
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
@@ -51,6 +53,7 @@ class LoadSpec:
     zipf_s: float = 1.1
     max_tokens: int = 16
     seed: int = 0
+    arrivals: tuple[float, ...] = ()  # if given: these arrival times, and n = len(arrivals)
 
 
 @dataclass
@@ -71,21 +74,27 @@ def _words(rng: random.Random, n: int) -> list[str]:
 
 def build(spec: LoadSpec) -> list[tuple[float, int, str]]:
     """(arrival time, application, prompt text) for every request."""
+    return list(iter_requests(spec))
+
+
+def iter_requests(spec: LoadSpec) -> Iterator[tuple[float, int, str]]:
+    """The requests of `build`, one at a time, so a long run never holds every prompt."""
     rng = random.Random(spec.seed)
     shared = int(round(spec.sharing * spec.prompt_words))
     weights = [1.0 / (k ** spec.zipf_s) for k in range(1, spec.n_apps + 1)]
     prefixes = [" ".join(_words(random.Random(f"{spec.seed}-app-{a}"), shared))
                 for a in range(spec.n_apps)]
     t = 0.0
-    out: list[tuple[float, int, str]] = []
-    for i in range(spec.n):
-        current = spec.rate2 if spec.rate2 > 0 and t >= spec.switch_at else spec.rate
-        t += rng.expovariate(current)
+    for i in range(len(spec.arrivals) if spec.arrivals else spec.n):
+        if spec.arrivals:
+            t = spec.arrivals[i]
+        else:
+            current = spec.rate2 if spec.rate2 > 0 and t >= spec.switch_at else spec.rate
+            t += rng.expovariate(current)
         app = rng.choices(range(spec.n_apps), weights)[0]
         # The request id comes first in the tail so tails diverge immediately.
         tail = [f"request-{spec.seed}-{i}"] + _words(rng, spec.prompt_words - shared - 1)
-        out.append((t, app, (prefixes[app] + " " + " ".join(tail)).strip()))
-    return out
+        yield t, app, (prefixes[app] + " " + " ".join(tail)).strip()
 
 
 async def _one(session: aiohttp.ClientSession, url: str, model: str, max_tokens: int,
@@ -115,15 +124,22 @@ async def _one(session: aiohttp.ClientSession, url: str, model: str, max_tokens:
 
 
 async def run(url: str, model: str, spec: LoadSpec) -> list[Result]:
-    trace = build(spec)
-    results = [Result(i, app, t) for i, (t, app, _) in enumerate(trace)]
+    results: list[Result] = []
+    tasks: list[asyncio.Task[None]] = []
     conn = aiohttp.TCPConnector(limit=0)
     timeout = aiohttp.ClientTimeout(total=None)
     async with aiohttp.ClientSession(connector=conn, timeout=timeout) as session:
         t_start = time.monotonic() + 0.5
-        await asyncio.gather(*(
-            _one(session, url.rstrip("/"), model, spec.max_tokens, prompt, res, t_start)
-            for (_, _, prompt), res in zip(trace, results)))
+        for i, (t, app, prompt) in enumerate(iter_requests(spec)):
+            res = Result(i, app, t)
+            results.append(res)
+            # Build each request shortly before it is due, so memory stays small on long runs.
+            ahead = t_start + t - 2.0 - time.monotonic()
+            if ahead > 0:
+                await asyncio.sleep(ahead)
+            tasks.append(asyncio.create_task(
+                _one(session, url.rstrip("/"), model, spec.max_tokens, prompt, res, t_start)))
+        await asyncio.gather(*tasks)
     return results
 
 
@@ -177,10 +193,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     p.add_argument("--zipf", type=float, default=d.zipf_s)
     p.add_argument("--max-tokens", type=int, default=d.max_tokens)
     p.add_argument("--seed", type=int, default=d.seed)
+    p.add_argument("--arrivals", type=Path,
+                   help="arrival times, one offset in seconds per line (replaces --n, --rate)")
     p.add_argument("--out", type=Path, help="write one CSV row per request here")
     a = p.parse_args(argv)
-    spec = LoadSpec(n=a.n, rate=a.rate, rate2=a.rate2, switch_at=a.switch_at, prompt_words=a.prompt_words, sharing=a.sharing,
-                    n_apps=a.apps, zipf_s=a.zipf, max_tokens=a.max_tokens, seed=a.seed)
+    arrivals = (tuple(float(x) for x in a.arrivals.read_text().split()) if a.arrivals else ())
+    spec = LoadSpec(n=len(arrivals) or a.n, rate=a.rate, rate2=a.rate2, switch_at=a.switch_at,
+                    prompt_words=a.prompt_words, sharing=a.sharing, n_apps=a.apps, zipf_s=a.zipf,
+                    max_tokens=a.max_tokens, seed=a.seed, arrivals=arrivals)
     results = asyncio.run(run(a.url, a.model, spec))
     if a.out:
         write_csv(a.out, results)

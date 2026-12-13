@@ -52,7 +52,15 @@ restarted. Progress is written to `results/gpu_night/driver.log`.
 | `coldstart` | `experiments/coldstart_breakdown.sh` on both machines: every start timed stage by stage, with the model already on disk | `results/coldstart2/` | `python3 -m experiments.analyze_coldstart` → `results/coldstart2/summary.md` |
 | `validation` | one replica behind llm-d at 1 to 6 requests/s | `results/routing_gpu/llmd_r*_s1_n1.csv` | `python3 -m experiments.validate_sim` → `results/sim_validation.md` |
 | `routing` | two replicas, llm-d's default against load-only routing, 4 and 7 requests/s, 3 seeds | `results/routing_gpu/` | `python3 -m experiments.analyze_routing` → `results/routing_gpu/summary.md` |
-| `demo` | a real scale-out from one replica to two, stock vLLM against shipped compile caches | `results/autoscale_gpu/` | `python3 -m experiments.analyze_demo` → `results/autoscale_gpu/summary.md`; `python3 -m experiments.validate_fleet` → `results/fleet_validation.md` |
+| `demo` | a real scale-out from one replica to two, stock vLLM against shipped compile caches; with `DEMO_BOOT=1` the second machine is really stopped and started by the autoscaler | `results/autoscale_gpu/` (`DEMO_DIR` for a new folder) | `python3 -m experiments.analyze_demo` → `results/autoscale_gpu/summary.md` |
+| `fresh` | real boots: gpu1 is stopped and started again for every start it times, from the EC2 start request to the first token; meanwhile gpu0 times the CPU-side fixes and other models | `results/boot_gpu/`, `results/coldstart3/` | `python3 -m experiments.analyze_boot` → `results/boot_gpu/summary.md` |
+| `ami` | brand-new machines launched from an image of gpu1: lazily loaded disk, a provisioned volume initialization rate, Fast Snapshot Restore, and other GPU types | `results/boot_gpu/` | `python3 -m experiments.analyze_boot` |
+| `scale` | real autoscaling: `experiments/controller.py` starts and stops gpu1 while the load follows real arrival times from the Azure LLM inference trace 2024 | `results/autoscale_real/` | `python3 -m experiments.controller summary LOG` |
+
+`ROUTING_DIR`, `VALIDATION_SEEDS` and `ROUTING_SEEDS` choose the results folder
+and seeds of the `validation` and `routing` phases (the reruns with FlashInfer
+on are in `results/routing_gpu2/`). The `ami` phase stops both test machines,
+so it must be the last phase of a session.
 
 To keep the machines running after the last phase (at most `HOLD_MIN`
 minutes, default 60), create the file `results/gpu_night/hold` before the
@@ -75,10 +83,14 @@ session ends, and delete it when you are done.
 - vLLM reports each request's cached tokens only when started with
   `--enable-prompt-tokens-details`. In the first run it was not, so that run's
   hit rate reads 0 (`results/llmd_run1_summary.md`).
-- When `start_vllm.sh` starts vLLM in tmux, vLLM runs without FlashInfer's
-  sampling kernels, because no compiler is on its path. This applies to the
-  routing, validation, demo and scheduler-log runs. The cold-start
-  measurements ran with those kernels.
+- Before 12 Dec 2026, `start_vllm.sh` started vLLM without the virtualenv's
+  `bin/` on its path, so FlashInfer found no `ninja` and vLLM disabled its
+  FlashInfer kernels. This applies to the routing, validation, demo and
+  scheduler-log runs in `results/routing_gpu/`, `results/autoscale_gpu/` and
+  `results/engine_trace/`. The cold-start measurements ran with those kernels.
+  Since then every start uses `experiments/vllm_env.sh`, `start_vllm.sh`
+  refuses to start without what FlashInfer needs, and `gpu_night.sh` rejects
+  any run whose vLLM log says FlashInfer is disabled.
 - Two cold starts found an incomplete model copy on the wiped NVMe disk and
   downloaded it. They are left out of the cold-start tables
   (`results/coldstart2/summary.md`).

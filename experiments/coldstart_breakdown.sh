@@ -8,6 +8,21 @@
 #   ./coldstart_breakdown.sh rest [ROUNDS]  every other condition, ROUNDS times (default 2),
 #                                           using ~/bundle_in.tgz: the compile caches packed
 #                                           on ANOTHER machine
+#   ./coldstart_breakdown.sh prep stock|shipped   set the compile caches before the machine
+#                                           is stopped (for "boot", below)
+#   ./coldstart_breakdown.sh boot NAME WHERE [ARGS]   one start right after a real boot;
+#                                           WHERE is ebs (model on the network disk), nvme_dl
+#                                           (vLLM downloads it to the empty local NVMe disk)
+#                                           or nvme_dl_prefetch (a helper downloads it from the
+#                                           moment of launch); honours PYPREFETCH=1
+#   ./coldstart_breakdown.sh filelist       which files a start reads (for PYPREFETCH)
+#   ./coldstart_breakdown.sh helpers        start the download and read-ahead helpers, return
+#   ./coldstart_breakdown.sh models [ROUNDS]  other models (MODELS="id:maxlen ..."), model on NVMe
+#   ./coldstart_breakdown.sh cpufix [ROUNDS]  text-only starts and reading the Python files
+#                                           ahead, each from a dropped page cache
+#
+# MODEL (default Qwen/Qwen3.5-9B), MAXLEN (default 32768) and OUT_DIR (default
+# ~/breakdown) can be set from the environment.
 #
 # "cold": the page cache is dropped first, so weights and libraries are read
 # from disk, as on a machine that has just booted. "warm": they are already
@@ -27,13 +42,17 @@
 #
 # A run that has a result file is never repeated, so the script can be restarted.
 set -uo pipefail
-cd ~
-export PATH=~/vllm-env/bin:$PATH
+cd ~ || exit 1
+# Same environment as every other vLLM start (see vllm_env.sh).
+# shellcheck source=/dev/null
+. "$HOME/vllm_env.sh" || { echo "vllm_env.sh is missing from the home directory"; exit 1; }
+vllm_env_check || { echo "FlashInfer cannot build its kernels on this machine"; exit 1; }
 SP=~/vllm-env/lib/python3.12/site-packages
-MODEL=Qwen/Qwen3.5-9B
-MODEL_DIR=models--Qwen--Qwen3.5-9B
+MODEL=${MODEL:-Qwen/Qwen3.5-9B}
+MODEL_DIR="models--${MODEL//\//--}"
+MAXLEN=${MAXLEN:-32768}
 HUB=~/.cache/huggingface/hub
-OUT=~/breakdown
+OUT=${OUT_DIR:-$HOME/breakdown}
 mkdir -p "$OUT"
 
 wipe() { rm -rf ~/.triton ~/.cache/flashinfer ~/.cache/vllm; }
@@ -70,6 +89,48 @@ print(f'{{"seconds": {time.time() - t0:.2f}, "bytes": {total}, "files": {len(fil
 PY
 }
 
+dlweights() {  # download the model into hub directory $1 with 16 parallel streams; print JSON
+    HF_XET_HIGH_PERFORMANCE=1 "$VENV/bin/python" - "$1" "$MODEL" <<'PY'
+import os
+import sys
+import time
+
+from huggingface_hub import snapshot_download
+
+t0 = time.time()
+path = snapshot_download(sys.argv[2], cache_dir=sys.argv[1], max_workers=16)
+n = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(path) for f in fs)
+print(f'{{"seconds": {time.time() - t0:.2f}, "bytes": {n}, "started_epoch": {t0:.3f}}}')
+PY
+}
+
+readfiles() {  # read every file listed in $1 into the page cache with 8 threads; print JSON
+    python3 - "$1" <<'PY'
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+files = [line.rstrip("\n") for line in open(sys.argv[1]) if line.strip()]
+
+
+def read(path):
+    try:
+        with open(path, "rb", buffering=0) as f:
+            n = 0
+            while chunk := f.read(4 << 20):
+                n += len(chunk)
+            return n
+    except OSError:
+        return 0
+
+
+t0 = time.time()
+with ThreadPoolExecutor(8) as pool:
+    total = sum(pool.map(read, files))
+print(f'{{"seconds": {time.time() - t0:.2f}, "bytes": {total}, "files": {len(files)}}}')
+PY
+}
+
 prewarm() {  # weights and Python libraries into the page cache
     readweights "$HUB" > /dev/null
     python -c "import vllm" > /dev/null 2>&1
@@ -84,20 +145,23 @@ gpu_free() {  # wait until the previous server has released the GPU
     done
 }
 
-run() {  # run NAME [vllm serve arguments]; honours PREFETCH=1 and HUBDIR=<hub directory>
+run() {  # run NAME [vllm serve arguments]; honours PREFETCH=1, DLPREFETCH=1, PYPREFETCH=1, HUBDIR=<hub>
     local name=$1; shift
     local hub=${HUBDIR:-$HUB}
     if [ -s "$OUT/$name.json" ]; then echo "$name: already done"; return 0; fi
     pkill -f "[v]llm serve" 2> /dev/null
     gpu_free
     if [ "${PREFETCH:-0}" = 1 ]; then readweights "$hub" > "$OUT/$name.prefetch.json" & fi
+    if [ "${DLPREFETCH:-0}" = 1 ]; then dlweights "$hub" > "$OUT/$name.download.json" & fi
+    if [ "${PYPREFETCH:-0}" = 1 ]; then readfiles ~/startup_files.txt > "$OUT/$name.pyprefetch.json" & fi
     HF_HUB_CACHE="$hub" python coldstart.py --model "$MODEL" --out "$OUT/$name.json" \
-        -- --max-model-len 32768 "$@" | grep -E "ready after" | sed "s/^ */$name: /"
+        -- --max-model-len "$MAXLEN" "$@" | grep -E "ready after" | sed "s/^ */$name: /"
     wait
 }
 
-nvme_hub() {  # print a hub directory on the local NVMe disk that holds a copy of the model
+nvme_base() {  # print the local NVMe disk's mount point; waits up to 2 minutes after a boot
     local base="" dev
+    for _ in $(seq 1 120); do mountpoint -q /opt/dlami/nvme && break; sleep 1; done
     if mountpoint -q /opt/dlami/nvme; then
         base=/opt/dlami/nvme
     else
@@ -112,6 +176,12 @@ nvme_hub() {  # print a hub directory on the local NVMe disk that holds a copy o
             base=/mnt/nvme
         fi
     fi
+    echo "$base"
+}
+
+nvme_hub() {  # print a hub directory on the local NVMe disk that holds a copy of the model
+    local base
+    base=$(nvme_base) || return 1
     sudo mkdir -p "$base/hub" && sudo chown "$(id -un)" "$base/hub" || return 1
     # Copy the snapshot as real files (the hub stores them as links into blobs/),
     # and only call the copy complete once the weight files are there.
@@ -171,6 +241,99 @@ rest)
     shipped  # leave the machine with working caches
     touch "$OUT/rest.done"
     ;;
-*) echo "usage: $0 native | rest [ROUNDS]" >&2; exit 2 ;;
+prep)
+    case "${2:-}" in
+    stock) wipe; dates_now ;;
+    shipped) [ -s ~/bundle_in.tgz ] || { echo "missing ~/bundle_in.tgz" >&2; exit 2; }; shipped ;;
+    *) echo "usage: $0 prep stock|shipped" >&2; exit 2 ;;
+    esac
+    sync
+    ;;
+boot)
+    name=${2:?name}; where=${3:?where}; shift 3
+    {
+        echo "uptime_s $(cut -d' ' -f1 /proc/uptime)"
+        echo "called_epoch $(date +%s.%N)"
+        systemd-analyze time 2>&1 | head -1
+        vllm_env_check
+    } > "$OUT/$name.boot.txt"
+    case "$where" in
+    ebs) run "$name" "$@" ;;
+    nvme_dl | nvme_dl_prefetch)
+        t=$(date +%s.%N)
+        base=$(nvme_base) || { echo "no NVMe disk" >&2; exit 3; }
+        echo "nvme_ready_s $(awk -v a="$(date +%s.%N)" -v b="$t" 'BEGIN { printf "%.2f", a - b }')" >> "$OUT/$name.boot.txt"
+        hub=$base/hub_dl; rm -rf "$hub"; mkdir -p "$hub"
+        if [ "$where" = nvme_dl_prefetch ]; then DLPREFETCH=1 HUBDIR=$hub run "$name" "$@"
+        else HUBDIR=$hub run "$name" "$@"; fi
+        ;;
+    *) echo "WHERE must be ebs, nvme_dl or nvme_dl_prefetch" >&2; exit 2 ;;
+    esac
+    ;;
+helpers)
+    # For a real scale-out right after a boot: start the model download to the
+    # local NVMe disk and the Python read-ahead in the background, write the hub
+    # directory to ~/hub_dl.path, and return at once.
+    base=$(nvme_base) || { echo "no NVMe disk" >&2; exit 3; }
+    hub=$base/hub_dl; rm -rf "$hub"; mkdir -p "$hub"; echo "$hub" > ~/hub_dl.path
+    nohup bash -c "$(declare -f dlweights); VENV=$VENV MODEL=$MODEL dlweights $hub" > ~/helpers_download.json 2>&1 < /dev/null &
+    [ -s ~/startup_files.txt ] && { nohup bash -c "$(declare -f readfiles); readfiles ~/startup_files.txt" > ~/helpers_pyprefetch.json 2>&1 < /dev/null & }
+    exit 0
+    ;;
+filelist)
+    # Drop the page cache, start once (model on NVMe, text-only, shipped caches),
+    # then ask the kernel which files the start left in the page cache.
+    [ -s ~/bundle_in.tgz ] || { echo "missing ~/bundle_in.tgz" >&2; exit 2; }
+    NV=$(nvme_hub) || { echo "no NVMe disk" >&2; exit 3; }
+    rm -f "$OUT/filelist_probe.json"
+    shipped; drop; HUBDIR=$NV run filelist_probe --language-model-only
+    pydir=$(dirname "$(dirname "$(readlink -f "$VENV/bin/python")")")
+    find "$VENV" "$pydir/lib" "$HOME/.triton" "$HOME/.cache/flashinfer" "$HOME/.cache/vllm" \
+        -type f ! -name '*.safetensors' -print0 2> /dev/null \
+        | xargs -0 fincore --bytes --noheadings --raw --output RES,FILE 2> /dev/null \
+        | awk '$1 > 0 { $1 = ""; sub(/^ /, ""); print }' > ~/startup_files.txt
+    echo "startup files: $(wc -l < ~/startup_files.txt), $(tr '\n' '\0' < ~/startup_files.txt | du -ch --files0-from=- | tail -1 | cut -f1)"
+    ;;
+models)
+    # Other models: the same stages, model on the local NVMe disk. MODELS lists
+    # id:max-model-len pairs; each is downloaded once, then started with no
+    # compile caches and a dropped page cache (stock), again with its own caches
+    # and a dropped page cache, and again with its files in memory.
+    ROUNDS=${2:-2}
+    base=$(nvme_base) || { echo "no NVMe disk" >&2; exit 3; }
+    mhub=$base/hub_models; mkdir -p "$mhub"
+    for spec in ${MODELS:-Qwen/Qwen3-8B:32768 Qwen/Qwen3.5-27B-FP8:16384 Qwen/Qwen3.5-35B-A3B-FP8:8192}; do
+        MODEL=${spec%:*}; MAXLEN=${spec##*:}; MODEL_DIR="models--${MODEL//\//--}"
+        tag=$(echo "${MODEL#*/}" | tr 'A-Z.' 'a-z_')
+        if [ ! -f "$mhub/$MODEL_DIR/.complete" ]; then
+            dlweights "$mhub" > "$OUT/${tag}.download.json" && touch "$mhub/$MODEL_DIR/.complete" \
+                || { echo "$MODEL: download failed"; continue; }
+        fi
+        for i in $(seq 1 "$ROUNDS"); do
+            wipe; dates_now; drop; HUBDIR=$mhub run "${tag}_stock_cold_$i"
+            drop;                  HUBDIR=$mhub run "${tag}_native_cold_$i"
+            readweights "$mhub" > /dev/null; python -c "import vllm" > /dev/null 2>&1
+            HUBDIR=$mhub run "${tag}_native_warm_$i"
+        done
+    done
+    MODEL=Qwen/Qwen3.5-9B; MODEL_DIR=models--Qwen--Qwen3.5-9B
+    [ -s ~/bundle_in.tgz ] && shipped  # leave the machine as the other modes expect it
+    touch "$OUT/models.done"
+    ;;
+cpufix)
+    [ -s ~/bundle_in.tgz ] || { echo "missing ~/bundle_in.tgz" >&2; exit 2; }
+    ROUNDS=${2:-3}
+    NV=$(nvme_hub) || { echo "no NVMe disk" >&2; exit 3; }
+    [ -s ~/startup_files.txt ] || "$0" filelist
+    for i in $(seq 1 "$ROUNDS"); do
+        shipped; drop; HUBDIR=$NV PREFETCH=1 run "best_$i"
+        shipped; drop; HUBDIR=$NV PREFETCH=1 run "best_textonly_$i" --language-model-only
+        shipped; drop; HUBDIR=$NV PREFETCH=1 PYPREFETCH=1 run "best_textonly_pyprefetch_$i" --language-model-only
+        shipped; drop; run "shipped_cold_textonly_$i" --language-model-only
+    done
+    shipped
+    touch "$OUT/cpufix.done"
+    ;;
+*) echo "usage: $0 native | rest [ROUNDS] | prep stock|shipped | boot NAME WHERE | filelist | cpufix [ROUNDS]" >&2; exit 2 ;;
 esac
 echo "done $(date +%H:%M:%S)"
