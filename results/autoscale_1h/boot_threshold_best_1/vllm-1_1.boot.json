@@ -1,0 +1,85 @@
+{
+ "name": "vllm-1_1",
+ "instance": "i-00ec1466bdb66e095",
+ "t0_epoch": 1797213695.4189482,
+ "milestones": {
+  "start_call": 0.002,
+  "start_ok": 2.338,
+  "running": 9.202,
+  "ssh": 18.706,
+  "launched": 20.526,
+  "vllm:engine_init_started": 82.454,
+  "vllm:weights_load_started": 86.815,
+  "vllm:weights_loaded": 213.488,
+  "vllm:kv_cache_sized": 217.204,
+  "vllm:graph_capture_done": 225.22,
+  "vllm:engine_ready": 226.137,
+  "vllm:http_ready": 227.506,
+  "healthy": 227.577,
+  "first_token": 227.666,
+  "added": 228.366
+ },
+ "start_tries": 1,
+ "public_ip": "52.55.67.58",
+ "private_ip": "172.31.90.179",
+ "error": null,
+ "vllm_reported": [
+  [
+   66.15759841699037,
+   "(EngineCore pid=1535) INFO 12-14 02:03:02 [base_loader.py:95] Initializing model took",
+   0.946517
+  ],
+  [
+   190.92991820900352,
+   "Loading safetensors checkpoint shards:  25% Completed | 1/4 [02:04<06:13,",
+   124.64
+  ],
+  [
+   191.6603354169929,
+   "Loading safetensors checkpoint shards:  50% Completed | 2/4 [02:05<01:43,",
+   51.75
+  ],
+  [
+   192.41247774998192,
+   "Loading safetensors checkpoint shards:  75% Completed | 3/4 [02:06<00:28,",
+   28.47
+  ],
+  [
+   192.89206595899304,
+   "Loading safetensors checkpoint shards: 100% Completed | 4/4 [02:06<00:00,",
+   17.42
+  ],
+  [
+   192.8920692089887,
+   "Loading safetensors checkpoint shards: 100% Completed | 4/4 [02:06<00:00,",
+   31.65
+  ],
+  [
+   192.96228162499028,
+   "(EngineCore pid=1535) INFO 12-14 02:05:08 [default_loader.py:543] Loading weights took",
+   126.68
+  ],
+  [
+   194.15198595900438,
+   "(EngineCore pid=1535) INFO 12-14 02:05:10 [model_runner.py:441] Model loading took 16.71 GiB memory and",
+   129.238561
+  ],
+  [
+   196.6963325419929,
+   "(EngineCore pid=1535) INFO 12-14 02:05:12 [kernel_warmup.py:304] JIT kernel warmup finished in",
+   0.0
+  ],
+  [
+   204.6937187500007,
+   "(EngineCore pid=1535) INFO 12-14 02:05:20 [model_runner.py:1216] Graph capturing finished in",
+   7.0
+  ],
+  [
+   205.6112845419848,
+   "(EngineCore pid=1535) INFO 12-14 02:05:21 [core.py:458] init engine (profile, create kv cache, warmup model) took",
+   11.35
+  ]
+ ],
+ "vllm_exit_code": 255,
+ "first_request_s": 0.08844554200186394
+}

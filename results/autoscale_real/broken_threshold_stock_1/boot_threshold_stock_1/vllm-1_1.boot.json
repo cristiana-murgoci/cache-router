@@ -1,0 +1,18 @@
+{
+ "name": "vllm-1_1",
+ "instance": "i-00ec1466bdb66e095",
+ "t0_epoch": 1797145205.638398,
+ "milestones": {
+  "start_call": 0.002,
+  "start_ok": 2.104,
+  "running": 9.263,
+  "ssh": 19.977
+ },
+ "start_tries": 1,
+ "public_ip": "3.86.182.10",
+ "private_ip": "172.31.90.179",
+ "error": "ssh tunnel to 3.86.182.10 failed: ssh: connect to host 3.86.182.10 port 22: Operation timed out",
+ "vllm_reported": [],
+ "vllm_exit_code": null,
+ "first_request_s": null
+}

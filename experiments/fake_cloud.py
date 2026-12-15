@@ -56,18 +56,26 @@ class _Machine:
     until: float = 0.0  # when "pending" or "stopping" ends (monotonic)
     running_at: float = 0.0
     port: int = 0
+    stale: int = 0  # reads left that still say "stopped" after a start
 
 
 class FakeCloud:
     """A Cloud with pretend machines. Calls may come from several threads."""
 
     def __init__(self, ids: Iterable[str], workdir: Path, *, pending_s: float = 0.3,
-                 stopping_s: float = 0.3, fail_starts: int = 0) -> None:
+                 stopping_s: float = 0.3, fail_starts: int = 0,
+                 bounce_starts: int = 0, stale_reads: int = 0) -> None:
         self.machines = {i: _Machine(i) for i in ids}
         self.workdir = workdir
         self.pending_s = pending_s
         self.stopping_s = stopping_s
         self.fail_starts = fail_starts  # the next this many starts find no capacity
+        # the next this many accepted starts leave the machine stopped, as when AWS
+        # accepts a start and then finds no capacity
+        self.bounce_starts = bounce_starts
+        # after each accepted start, this many reads still say "stopped", as EC2's
+        # reads can lag its writes
+        self.stale_reads = stale_reads
         self.calls: list[tuple[str, str]] = []  # (start|stop, instance id), in order
         self._lock = threading.Lock()
         workdir.mkdir(parents=True, exist_ok=True)
@@ -94,7 +102,11 @@ class FakeCloud:
                 return  # as on EC2, starting a started machine does nothing
             if m.state != "stopped":
                 raise CloudError(f"IncorrectInstanceState: {instance_id} is {m.state}")
+            if self.bounce_starts > 0:
+                self.bounce_starts -= 1
+                return
             m.state, m.until, m.port = "pending", time.monotonic() + self.pending_s, free_port()
+            m.stale = self.stale_reads
 
     def stop(self, instance_id: str) -> None:
         with self._lock:
@@ -108,6 +120,9 @@ class FakeCloud:
     def state(self, instance_id: str) -> Instance:
         with self._lock:
             m = self._get(instance_id)
+            if m.stale > 0 and m.state == "pending":
+                m.stale -= 1
+                return Instance(instance_id, "stopped", None, "127.0.0.1")
             return Instance(instance_id, m.state,
                             "127.0.0.1" if m.state == "running" else None, "127.0.0.1")
 

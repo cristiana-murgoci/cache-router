@@ -86,7 +86,7 @@ def coldstart() -> Path:
     y = 0.0
     ys: dict[str, float] = {}
     headings: list[tuple[str, float]] = []
-    for title, rows in (("Newly booted machine (files read from disk)", COLD_ROWS),
+    for title, rows in (("Page cache emptied (files read from disk)", COLD_ROWS),
                         ("Files already in memory (restart)", WARM_ROWS)):
         if ys:
             y -= 0.55
@@ -128,25 +128,29 @@ def coldstart() -> Path:
 # --- real scale-out ---------------------------------------------------------------------
 
 def scaleout() -> Path:
-    demos = demo.load()
-    firsts: dict[str, demo.Demo] = {}
-    for d in demos:
-        firsts.setdefault(d.cond, d)
-    shown = [firsts[c] for c in ("stock", "shipped") if c in firsts]
-    fig, axes = plt.subplots(len(shown), 1, figsize=(COLUMN, 2.8), sharex=True, sharey=True)
+    """The real scale-outs in results/scaleout_real (replica 1's machine really stopped and
+    started). One run per condition: the run with the median share of slow requests among
+    that condition's five (demo.representative); the run's tag is on its panel."""
+    demos = demo.load(demo.RUNS)
+    shown = [r for c in ("stock", "shipped", "best") if (r := demo.representative(demos, c))]
+    if not shown:
+        raise SystemExit(f"no scale-out runs in {demo.RUNS}")
+    fig, axes = plt.subplots(len(shown), 1, figsize=(COLUMN, 1.3 * len(shown) + 0.45),
+                             sharex=True, sharey=True, squeeze=False)
     top = max(y for d in shown for _, y in d.points) * 1.5
     low = min(y for d in shown for _, y in d.points) * 0.8
-    for ax, d in zip(axes, shown):
+    for ax, d in zip(axes[:, 0], shown):
         ax.scatter([x for x, _ in d.points], [y for _, y in d.points], s=1.2, color=BLUE,
                    alpha=0.6, linewidths=0, zorder=3, rasterized=True)
         ax.axhline(demo.SLO_S, color=INK, linewidth=0.6, linestyle=(0, (3, 2)), zorder=2)
-        note = ""
-        if d.trigger is not None and d.ready is not None:
-            ax.axvspan(d.trigger, d.ready, color=ORANGE, alpha=0.15, zorder=1, linewidth=0)
-            note = f"replica 1 starts in {d.startup:.0f} s (shaded)"
+        note = d.tag
+        joined = demo.joined(d)
+        if d.trigger is not None and joined is not None and d.startup is not None:
+            ax.axvspan(d.trigger, joined, color=ORANGE, alpha=0.15, zorder=1, linewidth=0)
+            note = f"{d.tag}: replica 1 healthy {d.startup:.0f} s after the decision (shaded)"
         ax.set_yscale("log")
         ax.set_ylim(low, top)
-        ax.set_yticks([t for t in (0.1, 0.3, 1, 3, 10) if low <= t <= top])
+        ax.set_yticks([t for t in (0.1, 0.3, 1, 3, 10, 30) if low <= t <= top])
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
         ax.yaxis.set_minor_formatter(NullFormatter())
         ax.set_title(demo.NAMES[d.cond], loc="left", fontweight="bold", pad=10)
@@ -154,8 +158,8 @@ def scaleout() -> Path:
         ax.grid(True, color=GRID, linewidth=0.5)
         ax.set_axisbelow(True)
         ax.set_ylabel("TTFT (s)")
-    axes[-1].set_xlabel("Seconds since the load started (it steps up at 60 s)")
-    fig.subplots_adjust(hspace=0.5)
+    axes[-1, 0].set_xlabel("Seconds since the load started (it steps up at 60 s)")
+    fig.subplots_adjust(hspace=0.55)
     return save(fig, "scaleout.pdf")
 
 
@@ -314,6 +318,103 @@ def autoscale_table() -> Path:
     path = OUT / "autoscale_table.tex"
     path.write_text("\n".join(lines))
     return path
+
+
+PIPE_GREY = "#8a8f98"
+
+
+def pipeline_stages() -> list[dict[str, str]]:
+    """The path from a stopped machine to a served request, one entry per stage: its
+    name, its time (cold start with the model on disk: stock -> best; the machine part from
+    full boots of a stopped machine), the systems that target it, and the step evaluated
+    in this work. Times come from results/coldstart2 and results/boot_gpu."""
+    from experiments.analyze_boot import load_boots
+    runs = [r for r in cs.load() if r.downloaded_s == 0]
+
+    def group(cond: str, idx: list[int]) -> float:
+        rs = [r for r in runs if r.condition == cond]
+        return statistics.mean(sum(r.stages[i] for i in idx) for r in rs)
+
+    def both(idx: list[int]) -> str:
+        return f"{group('stock_cold', idx):.0f} → {group('shipped_cold_nvme_prefetch', idx):.0f} s"
+
+    boots = load_boots()
+    ssh = statistics.mean(b.to_ssh for b in boots if b.condition == "stock_ebs")
+    fresh = statistics.mean(b.to_ready for b in boots if b.condition == "ami_lazy")
+    cpu, weights, jit, graphs, finish = [0, 1, 2], [3], [4], [5], [6]
+    return [
+        {"name": "EC2 start,\nboot", "time": f"{ssh:.0f} s\nnew machine: {fresh / 60:.0f} min",
+         "prior": "", "ours": "faster disk fill"},
+        {"name": "CPU-side init\n(two processes)", "time": both(cpu), "colour": cs.GROUPS[0][2],
+         "prior": "DeepServe,\nInstantInfer", "ours": "text-only"},
+        {"name": "Read and\nload weights", "time": both(weights), "colour": cs.GROUPS[2][2],
+         "prior": "ServerlessLLM,\nBlitzScale, HydraServe", "ours": "NVMe, read ahead"},
+        {"name": "Profile run,\nJIT compile", "time": both(jit), "colour": cs.GROUPS[3][2],
+         "prior": "Medusa, Cairn", "ours": "shipped caches"},
+        {"name": "CUDA graph\ncapture", "time": both(graphs), "colour": cs.GROUPS[4][2],
+         "prior": "Medusa, Foundry", "ours": ""},
+        {"name": "KV cache,\nHTTP server", "time": both(finish), "colour": cs.GROUPS[5][2],
+         "prior": "", "ours": ""},
+        {"name": "Router adds\nthe replica", "time": "", "prior": "",
+         "ours": "scale-out,\nautoscaling"},
+    ]
+
+
+def pipeline() -> Path:
+    """A full-width diagram of the start-up path, for a figure* in the paper: one row of
+    plain boxes (stage, then its time), prior systems in grey below each box, and what
+    this work evaluates as blue labels under those."""
+    from matplotlib.patches import FancyBboxPatch
+    stages = pipeline_stages()
+    n = len(stages)
+    height = 1.36
+    fig = plt.figure(figsize=(PAGE, height))
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_xlim(0, PAGE)
+    ax.set_ylim(0, height)
+    ax.axis("off")
+    labels, end, gap = 0.55, 0.40, 0.17
+    w = (PAGE - labels - end - gap * (n - 1)) / n
+    y0, h = 0.66, 0.58
+    rows = {"prior": y0 - 0.10, "ours": y0 - 0.40}
+    for k, s in enumerate(stages):
+        x = labels + k * (w + gap)
+        cx = x + w / 2
+        ax.add_patch(FancyBboxPatch((x, y0), w, h, boxstyle="round,pad=0,rounding_size=0.04",
+                                    facecolor="white", edgecolor=MUTED, linewidth=0.6))
+        ax.text(cx, y0 + h - 0.08, s["name"], ha="center", va="top", fontsize=7,
+                fontweight="bold", linespacing=1.05)
+        if s["time"]:
+            first, _, second = s["time"].partition("\n")
+            ax.text(cx, y0 + (0.17 if second else 0.08), first, ha="center", va="bottom",
+                    fontsize=7, color=INK)
+            if second:
+                ax.text(cx, y0 + 0.05, second, ha="center", va="bottom", fontsize=5,
+                        color=MUTED)
+        if s["prior"]:
+            ax.text(cx, rows["prior"], s["prior"], ha="center", va="top", fontsize=6,
+                    color=MUTED, linespacing=1.05)
+        if s["ours"]:
+            ax.text(cx, rows["ours"], s["ours"], ha="center", va="top", fontsize=6,
+                    color="white", fontweight="bold", linespacing=1.05,
+                    bbox={"boxstyle": "round,pad=0.25,rounding_size=0.25", "facecolor": BLUE,
+                          "edgecolor": "none"})
+        if k < n - 1:
+            ax.annotate("", xy=(x + w + gap - 0.02, y0 + h / 2), xytext=(x + w + 0.02, y0 + h / 2),
+                        arrowprops={"arrowstyle": "-|>", "color": MUTED, "lw": 0.6,
+                                    "shrinkA": 0, "shrinkB": 0, "mutation_scale": 6})
+    x_end = labels + n * w + (n - 1) * gap
+    ax.annotate("", xy=(x_end + 0.15, y0 + h / 2), xytext=(x_end + 0.02, y0 + h / 2),
+                arrowprops={"arrowstyle": "-|>", "color": MUTED, "lw": 0.6,
+                            "shrinkA": 0, "shrinkB": 0, "mutation_scale": 6})
+    ax.text(x_end + 0.18, y0 + h / 2, "first\ntoken", ha="left", va="center", fontsize=6.5,
+            linespacing=1.0)
+    ax.text(0.0, y0 + h / 2, "seconds:\nstock \u2192 best", ha="left", va="center",
+            fontsize=6, color=MUTED, linespacing=1.05)
+    ax.text(0.0, rows["prior"], "prior work", ha="left", va="top", fontsize=6, color=MUTED)
+    ax.text(0.0, rows["ours"] + 0.01, "this work", ha="left", va="top", fontsize=6, color=BLUE,
+            fontweight="bold")
+    return save(fig, "pipeline.pdf")
 
 
 def main() -> None:

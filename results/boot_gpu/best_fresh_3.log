@@ -1,0 +1,5 @@
+vllm_env: venv=/home/ubuntu/vllm-env cuda_home=/usr/local/cuda ninja=/home/ubuntu/vllm-env/bin/ninja nvcc=/usr/local/cuda/bin/nvcc
+Fetching 16 files:   0%|          | 0/16 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 16 files:   6%|▋         | 1/16 [00:00<00:04,  3.52it/s]Fetching 16 files:  50%|█████     | 8/16 [00:00<00:00, 25.57it/s]Fetching 16 files:  75%|███████▌  | 12/16 [00:20<00:00, 25.57it/s]Fetching 16 files:  81%|████████▏ | 13/16 [01:20<00:23,  7.69s/it]Fetching 16 files:  88%|████████▊ | 14/16 [01:40<00:18,  9.20s/it]Fetching 16 files:  94%|█████████▍| 15/16 [01:49<00:09,  9.25s/it]Fetching 16 files: 100%|██████████| 16/16 [01:54<00:00,  7.15s/it]
+best_fresh_3: ready after 134.348591701 s, first token after 134.391836734 s
+done 17:50:29

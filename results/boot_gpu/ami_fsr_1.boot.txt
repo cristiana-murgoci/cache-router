@@ -1,0 +1,4 @@
+uptime_s 15.29
+called_epoch 1797295652.076771208
+Startup finished in 2.087s (kernel) + 12.951s (userspace) = 15.038s 
+vllm_env: venv=/home/ubuntu/vllm-env cuda_home=/usr/local/cuda ninja=/home/ubuntu/vllm-env/bin/ninja nvcc=/usr/local/cuda/bin/nvcc

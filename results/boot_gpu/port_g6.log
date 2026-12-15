@@ -1,0 +1,6 @@
+vllm_env: venv=/home/ubuntu/vllm-env cuda_home=/usr/local/cuda ninja=/home/ubuntu/vllm-env/bin/ninja nvcc=/usr/local/cuda/bin/nvcc
+port_g6: ready after 332.19507653 s, first token after 332.29768176 s
+done 02:43:41
+vllm_env: venv=/home/ubuntu/vllm-env cuda_home=/usr/local/cuda ninja=/home/ubuntu/vllm-env/bin/ninja nvcc=/usr/local/cuda/bin/nvcc
+port_g6_stock: ready after 383.83912890600004 s, first token after 383.940060035 s
+done 02:50:12

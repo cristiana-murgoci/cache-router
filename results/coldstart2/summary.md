@@ -6,11 +6,11 @@ Two AWS g6e.xlarge machines (one NVIDIA L40S each), vLLM 0.34.0, Qwen/Qwen3.5-9B
 
 | condition | what it is | runs | mean | sd | range |
 |---|---|---|---|---|---|
-| `stock_cold` | Stock vLLM (newly booted) | 4 | 376.2 | 1.0 | 375.3 to 377.6 |
-| `shipped_cold` | Shipped compile caches (newly booted) | 4 | 215.5 | 0.3 | 215.1 to 215.8 |
-| `shipped_cold_prefetch` | + weights read in the background (newly booted) | 4 | 209.4 | 0.2 | 209.3 to 209.7 |
-| `shipped_cold_nvme` | + model on the local NVMe disk (newly booted) | 2 | 119.4 | 0.8 | 118.8 to 119.9 |
-| `shipped_cold_nvme_prefetch` | + local NVMe and background read (newly booted) | 4 | 78.0 | 0.5 | 77.5 to 78.5 |
+| `stock_cold` | Stock vLLM (page cache emptied) | 4 | 376.2 | 1.0 | 375.3 to 377.6 |
+| `shipped_cold` | Shipped compile caches (page cache emptied) | 4 | 215.5 | 0.3 | 215.1 to 215.8 |
+| `shipped_cold_prefetch` | + weights read in the background (page cache emptied) | 4 | 209.4 | 0.2 | 209.3 to 209.7 |
+| `shipped_cold_nvme` | + model on the local NVMe disk (page cache emptied) | 2 | 119.4 | 0.8 | 118.8 to 119.9 |
+| `shipped_cold_nvme_prefetch` | + local NVMe and background read (page cache emptied) | 4 | 78.0 | 0.5 | 77.5 to 78.5 |
 | `stock_warm` | Stock vLLM (in memory) | 4 | 219.0 | 0.8 | 218.0 to 219.8 |
 | `shipped_warm` | Shipped compile caches (in memory) | 4 | 53.1 | 0.4 | 52.6 to 53.5 |
 | `native_warm` | Plain restart (own caches) (in memory) | 2 | 53.2 | 0.1 | 53.2 to 53.3 |

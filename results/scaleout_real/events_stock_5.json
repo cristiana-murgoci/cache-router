@@ -1,0 +1,1 @@
+{"tag": "stock_5", "trigger_s": 74.8, "ready_s": 471.9, "added_s": 472.0, "startup_s": 397.1, "served_r0": 2844, "served_r1": 656, "ready_after_load": false, "boot": true, "disk_mbps": "125", "rule": {"RATE1": "1.5", "RATE2": "5", "SWITCH": "60", "NREQ": "3500", "SIGNAL": "waiting", "QHI": "4"}}

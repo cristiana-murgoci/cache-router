@@ -1,0 +1,1 @@
+{"tag": "shipped_3", "trigger_s": 75.3, "ready_s": 311.6, "added_s": 311.7, "startup_s": 236.3, "served_r0": 2435, "served_r1": 1065, "ready_after_load": false, "boot": true, "disk_mbps": "125", "rule": {"RATE1": "1.5", "RATE2": "5", "SWITCH": "60", "NREQ": "3500", "SIGNAL": "waiting", "QHI": "4"}}

@@ -1,0 +1,19 @@
+vllm_env: venv=/home/ubuntu/vllm-env cuda_home=/usr/local/cuda ninja=/home/ubuntu/vllm-env/bin/ninja nvcc=/usr/local/cuda/bin/nvcc
+vllm_env: venv=/home/ubuntu/vllm-env cuda_home=/usr/local/cuda ninja=/home/ubuntu/vllm-env/bin/ninja nvcc=/usr/local/cuda/bin/nvcc
+filelist_probe: ready after 104.020800985 s, first token after 104.072833151 s
+du: cannot access '/home/ubuntu/vllm-env/lib/python3.12/site-packages/setuptools/_vendor/jaraco/text/Lorem\x20ipsum.txt': No such file or directory
+startup files: 29138, 5.1G
+done 14:19:52
+best_1: ready after 78.67459329999997 s, first token after 78.72660589599997 s
+best_textonly_1: ready after 70.688858407 s, first token after 70.74003785699995 s
+best_textonly_pyprefetch_1: ready after 77.54604638799998 s, first token after 77.58930726199998 s
+shipped_cold_textonly_1: ready after 193.4086091129999 s, first token after 193.46021408599995 s
+best_2: ready after 77.71515397199994 s, first token after 77.76815912699999 s
+best_textonly_2: ready after 70.63723831200002 s, first token after 70.68936542899996 s
+best_textonly_pyprefetch_2: ready after 77.55340296400004 s, first token after 77.59698490200003 s
+shipped_cold_textonly_2: ready after 193.03607766999994 s, first token after 193.088085611 s
+best_3: ready after 77.65549508699996 s, first token after 77.7077742890001 s
+best_textonly_3: ready after 70.70307647699997 s, first token after 70.7550618570001 s
+best_textonly_pyprefetch_3: ready after 77.49799230899998 s, first token after 77.54139003699993 s
+shipped_cold_textonly_3: ready after 193.04487544599988 s, first token after 193.09611030099995 s
+done 14:42:10

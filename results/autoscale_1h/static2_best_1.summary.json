@@ -1,0 +1,12 @@
+{
+ "pool_running_s": {
+  "i-00ec1466bdb66e095": 4049.3
+ },
+ "pool_running_in_window_s": {
+  "i-00ec1466bdb66e095": 3902.9
+ },
+ "fixed_replicas": 1,
+ "control_s": 4203.3,
+ "gpu_hours_window": 2.2517,
+ "gpu_hours_pool_total": 1.1248
+}

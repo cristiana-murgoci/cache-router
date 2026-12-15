@@ -1,0 +1,3 @@
+vllm_env: venv=/home/ubuntu/vllm-env cuda_home=/usr/local/cuda ninja=/home/ubuntu/vllm-env/bin/ninja nvcc=/usr/local/cuda/bin/nvcc
+stock_ebs_2: ready after 376.848436411 s, first token after 376.901343976 s
+done 15:28:42

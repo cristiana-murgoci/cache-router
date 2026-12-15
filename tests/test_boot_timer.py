@@ -112,3 +112,43 @@ def test_the_ssh_host_launches_vllm_and_follows_its_log(tmp_path: Path, fake_ssh
     ssh_calls = fake_ssh.read_text().splitlines()
     assert any(c.endswith("ubuntu@127.0.0.1 true") for c in ssh_calls)
     assert any("./start_vllm.sh || { cat ~/vllm.log; exit 8; }" in c for c in ssh_calls)
+
+
+def test_a_start_that_aws_accepts_and_then_undoes_is_tried_again(tmp_path: Path) -> None:
+    fake = FakeCloud(["i-a"], tmp_path / "w", pending_s=0.1, bounce_starts=1)
+    host = FakeHost(fake, ssh_s=0.05, delay_s=0.1)
+    notes: list[str] = []
+
+    async def go() -> tuple[BootTiming, Tunnel | None]:
+        return await time_boot(fake, host, "i-a", model=MOCK_MODEL, poll_s=0.05,
+                               start_retry_s=0.05, start_grace_s=0.2,
+                               note=lambda what, d: notes.append(what))
+
+    try:
+        t, _ = asyncio.run(go())
+    finally:
+        fake.close()
+    assert t.error is None and t.start_tries == 2
+    assert notes[:3] == ["start_ok", "no_capacity", "start_ok"]
+    assert [what for what, _ in fake.calls].count("start") == 2
+
+
+def test_a_late_read_that_still_says_stopped_does_not_end_the_boot(tmp_path: Path) -> None:
+    # EC2 accepted the start, but its first read still says "stopped" (as in
+    # threshold_stock_2 on 14 Dec, where the controller then stopped the machine).
+    fake = FakeCloud(["i-a"], tmp_path / "w", pending_s=0.3, stale_reads=1)
+    host = FakeHost(fake, ssh_s=0.05, delay_s=0.1)
+    notes: list[str] = []
+
+    async def go() -> tuple[BootTiming, Tunnel | None]:
+        return await time_boot(fake, host, "i-a", model=MOCK_MODEL, poll_s=0.05,
+                               start_retry_s=0.05, start_grace_s=2.0,
+                               note=lambda what, d: notes.append(what))
+
+    try:
+        t, _ = asyncio.run(go())
+    finally:
+        fake.close()
+    assert t.error is None and t.start_tries == 1
+    assert "no_capacity" not in notes and "first_token" in notes
+    assert [what for what, _ in fake.calls] == ["start"]

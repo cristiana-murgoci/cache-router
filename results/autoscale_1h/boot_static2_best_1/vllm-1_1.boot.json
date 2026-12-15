@@ -1,0 +1,65 @@
+{
+ "name": "vllm-1_1",
+ "instance": "i-00ec1466bdb66e095",
+ "t0_epoch": 1797207578.3898618,
+ "milestones": {
+  "start_call": 0.0,
+  "start_ok": 1.496,
+  "running": 10.828,
+  "ssh": 18.315,
+  "launched": 20.147,
+  "vllm:engine_init_started": 82.573,
+  "vllm:weights_load_started": 139.203,
+  "vllm:weights_loaded": 141.89,
+  "vllm:kv_cache_sized": 146.584,
+  "vllm:graph_capture_done": 154.624,
+  "vllm:engine_ready": 155.539,
+  "vllm:http_ready": 156.928,
+  "healthy": 157.01,
+  "first_token": 157.11,
+  "added": 157.915
+ },
+ "start_tries": 1,
+ "public_ip": "54.159.197.33",
+ "private_ip": "172.31.90.179",
+ "error": null,
+ "vllm_reported": [
+  [
+   66.44332729201415,
+   "(EngineCore pid=1676) INFO 12-14 00:21:05 [base_loader.py:95] Initializing model took",
+   1.099211
+  ],
+  [
+   119.05584300000919,
+   "(EngineCore pid=1676) INFO 12-14 00:21:57 [weight_utils.py:567] Time spent downloading weights for Qwen/Qwen3.5-9B:",
+   52.433478
+  ],
+  [
+   121.74257991698687,
+   "(EngineCore pid=1676) INFO 12-14 00:22:00 [default_loader.py:543] Loading weights took",
+   2.68
+  ],
+  [
+   122.92837825001334,
+   "(EngineCore pid=1676) INFO 12-14 00:22:01 [model_runner.py:441] Model loading took 16.71 GiB memory and",
+   57.888503
+  ],
+  [
+   126.45507516700309,
+   "(EngineCore pid=1676) INFO 12-14 00:22:05 [kernel_warmup.py:304] JIT kernel warmup finished in",
+   0.0
+  ],
+  [
+   134.4769218750007,
+   "(EngineCore pid=1676) INFO 12-14 00:22:13 [model_runner.py:1216] Graph capturing finished in",
+   7.0
+  ],
+  [
+   135.39196616699337,
+   "(EngineCore pid=1676) INFO 12-14 00:22:13 [core.py:458] init engine (profile, create kv cache, warmup model) took",
+   12.35
+  ]
+ ],
+ "vllm_exit_code": 255,
+ "first_request_s": 0.10007879199110903
+}

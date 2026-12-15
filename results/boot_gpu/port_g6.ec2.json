@@ -1,0 +1,1 @@
+{"name": "port_g6", "instance_type": "g6.xlarge", "image": "ami-0b8b3c5e10e5773e8", "instance": "i-023ffc0df6333a9ea", "start_call_epoch": 1797302087.543, "start_ok_epoch": 1797302232.223, "start_tries": 5, "running_epoch": 1797302240.327, "ssh_epoch": 1797302275.975}

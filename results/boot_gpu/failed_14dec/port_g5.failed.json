@@ -1,0 +1,1045 @@
+{
+ "command": [
+  "vllm",
+  "serve",
+  "Qwen/Qwen3.5-9B",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "4096",
+  "--gpu-memory-utilization",
+  "0.95"
+ ],
+ "ready_s": null,
+ "first_token_s": null,
+ "first_request_s": null,
+ "exit_code": 1,
+ "launched_epoch": 1797291247.164132,
+ "markers": {
+  "engine_init_started": 189.96365403000001,
+  "weights_load_started": 203.649404809,
+  "weights_loaded": 2742.820880759,
+  "kv_cache_sized": 3026.161136372
+ },
+ "reported": [
+  [
+   197.043651414,
+   "(APIServer pid=1346) INFO 12-14 23:37:24 [base.py:283] Multi-modal warmup completed in",
+   14.489
+  ],
+  [
+   203.52340653500002,
+   "(EngineCore pid=1409) INFO 12-14 23:37:30 [base_loader.py:95] Initializing model took",
+   4.492422
+  ],
+  [
+   850.1507193900001,
+   "Loading safetensors checkpoint shards:  25% Completed | 1/4 [10:46<32:19,",
+   646.5
+  ],
+  [
+   1461.2044217530001,
+   "Loading safetensors checkpoint shards:  50% Completed | 2/4 [20:57<20:51,",
+   625.65
+  ],
+  [
+   2183.325081447,
+   "Loading safetensors checkpoint shards:  75% Completed | 3/4 [32:59<11:09,",
+   669.7
+  ],
+  [
+   2742.67935141,
+   "Loading safetensors checkpoint shards: 100% Completed | 4/4 [42:19<00:00,",
+   626.14
+  ],
+  [
+   2742.6794223119996,
+   "Loading safetensors checkpoint shards: 100% Completed | 4/4 [42:19<00:00,",
+   634.76
+  ],
+  [
+   2742.820880759,
+   "(EngineCore pid=1409) INFO 12-15 00:19:49 [default_loader.py:543] Loading weights took",
+   2539.17
+  ],
+  [
+   2744.105537601,
+   "(EngineCore pid=1409) INFO 12-15 00:19:51 [model_runner.py:441] Model loading took 17.57 GiB memory and",
+   2545.351072
+  ]
+ ],
+ "log": [
+  [
+   65.616253352,
+   "W1214 23:35:12.779000 1346 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead"
+  ],
+  [
+   65.616748973,
+   "W1214 23:35:12.780000 1346 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead"
+  ],
+  [
+   65.61679741399999,
+   "W1214 23:35:12.780000 1346 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead"
+  ],
+  [
+   149.25718294200001,
+   "(APIServer pid=1346) INFO 12-14 23:36:36 [startup.py:38] "
+  ],
+  [
+   149.25718527200002,
+   "(APIServer pid=1346) INFO 12-14 23:36:36 [startup.py:38]        \u2588     \u2588     \u2588\u2584   \u2584\u2588"
+  ],
+  [
+   149.257186512,
+   "(APIServer pid=1346) INFO 12-14 23:36:36 [startup.py:38]  \u2584\u2584 \u2584\u2588 \u2588     \u2588     \u2588 \u2580\u2584\u2580 \u2588  version 0.34.0"
+  ],
+  [
+   149.25718732200002,
+   "(APIServer pid=1346) INFO 12-14 23:36:36 [startup.py:38]   \u2588\u2584\u2588\u2580 \u2588     \u2588     \u2588     \u2588  model   Qwen/Qwen3.5-9B"
+  ],
+  [
+   149.257187692,
+   "(APIServer pid=1346) INFO 12-14 23:36:36 [startup.py:38]    \u2580\u2580  \u2580\u2580\u2580\u2580\u2580 \u2580\u2580\u2580\u2580\u2580 \u2580     \u2580"
+  ],
+  [
+   149.257188162,
+   "(APIServer pid=1346) INFO 12-14 23:36:36 [startup.py:38] "
+  ],
+  [
+   149.26688202100001,
+   "(APIServer pid=1346) INFO 12-14 23:36:36 [startup.py:96] non-default args: {'model_tag': 'Qwen/Qwen3.5-9B', 'model': 'Qwen/Qwen3.5-9B', 'max_model_len': 4096, 'gpu_memory_utilization': 0.95}"
+  ],
+  [
+   149.802195968,
+   "(APIServer pid=1346) INFO 12-14 23:36:36 [model.py:761] Resolved architecture: Qwen3_5ForConditionalGeneration"
+  ],
+  [
+   149.80240606200002,
+   "(APIServer pid=1346) INFO 12-14 23:36:36 [model.py:2214] Using max model len 4096"
+  ],
+  [
+   169.950751389,
+   ""
+  ],
+  [
+   169.95895404700002,
+   "Fetching 12 files:   0%|          | 0/12 [00:00<?, ?it/s]"
+  ],
+  [
+   169.958955607,
+   "Fetching 12 files: 100%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588| 12/12 [00:00<00:00, 1476.56it/s]"
+  ],
+  [
+   172.63188736700002,
+   "(APIServer pid=1346) INFO 12-14 23:36:59 [config.py:1097] Mamba cache mode is set to 'align' for Qwen3_5ForConditionalGeneration by default when prefix caching is enabled"
+  ],
+  [
+   172.631987959,
+   "(APIServer pid=1346) INFO 12-14 23:36:59 [vllm.py:815] Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1. Set VLLM_USE_BREAKABLE_CUDAGRAPH=0 to opt out."
+  ],
+  [
+   172.63234696700002,
+   "(APIServer pid=1346) INFO 12-14 23:36:59 [kernel.py:517] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['triton', 'native'])"
+  ],
+  [
+   172.63395768200002,
+   "(APIServer pid=1346) INFO 12-14 23:36:59 [compilation.py:393] Enabled custom fusions: norm_quant, act_quant"
+  ],
+  [
+   182.52245653600002,
+   "(APIServer pid=1346) INFO 12-14 23:37:09 [numa_utils.py:575] Automatic NUMA binding unavailable on this host; starting unbound. Enable debug logging for the skip reason."
+  ],
+  [
+   184.04841355800002,
+   "W1214 23:37:11.210000 1409 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead"
+  ],
+  [
+   184.04893887,
+   "W1214 23:37:11.212000 1409 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead"
+  ],
+  [
+   184.04900970100002,
+   "W1214 23:37:11.213000 1409 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead"
+  ],
+  [
+   189.96365403000001,
+   "(EngineCore pid=1409) INFO 12-14 23:37:17 [core.py:153] Initializing a V1 LLM engine (v0.34.0) with config: model='Qwen/Qwen3.5-9B', speculative_config=None, tokenizer='Qwen/Qwen3.5-9B', skip_tokenizer_init=False, tokenizer_mode=auto, revision=main, tokenizer_revision=main, trust_remote_code=False, dtype=torch.bfloat16, max_seq_len=4096, download_dir=None, load_format=auto, tensor_parallel_size=1, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=None, quantization_config=None, enforce_eager=False, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None), kv_cache_dtype=auto, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, custom_histogram_buckets=None, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=0, served_model_name=Qwen/Qwen3.5-9B, enable_prefix_caching=True, enable_chunked_prefill=True, pooler_config=None, compilation_config={'mode': <CompilationMode.NONE: 0>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['all'], 'ir_enable_torch_wrap': False, 'splitting_ops': [], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_token_budget': 5120, 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': [], 'compile_ranges_endpoints': [2048], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_AND_PIECEWISE: (2, 1)>, 'use_breakable_cudagraph': True, 'cudagraph_num_of_warmups': 1, 'cudagraph_capture_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 272, 288, 304, 320, 336, 352, 368, 384, 400, 416, 432, 448, 464, 480, 496, 512], 'prefill_cudagraph_capture_token_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 272, 288, 304, 320, 336, 352, 368, 384, 400, 416, 432, 448, 464, 480, 496, 512], 'max_prefill_cudagraph_capture_tokens': 512, 'decode_cudagraph_capture_request_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256], 'max_decode_cudagraph_capture_requests': 256, 'max_decode_cudagraph_capture_tokens': None, 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': True, 'fuse_act_quant': True, 'fuse_attn_quant': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 512, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['triton', 'native']), enable_flashinfer_autotune=True, enable_rocm_segmented_attn_autotune=False, enable_rocm_aiter_gemm_warmup=False, enable_cutedsl_warmup=True, enable_jit_warmup=True, monokernel=False, moe_backend='auto', sparse_indexer_topk_backend='auto', linear_backend='auto', linear_backend_per_quant=None, rdna_hybrid_w4a16_prefill_dequant='disable')"
+  ],
+  [
+   192.92985894100002,
+   "(EngineCore pid=1409) INFO 12-14 23:37:20 [parallel_state.py:1935] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_99c24a6ec6694d9e8851cef272a80225 backend=nccl"
+  ],
+  [
+   193.494251952,
+   "(EngineCore pid=1409) INFO 12-14 23:37:20 [parallel_state.py:2394] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank N/A, EPLB rank N/A"
+  ],
+  [
+   195.83273286300002,
+   "[transformers] Qwen3VL video processing does not apply the per-frame pixel cap the reference implementation (qwen-vl-utils) applies, so some videos cost far more tokens than they would there. In v5.22 the capped behavior will become the default and `cap_pixels_per_frame` will be removed. Pass `cap_pixels_per_frame=True` to adopt the reference behavior now, or `False` to keep the current behavior and silence this warning."
+  ],
+  [
+   197.043651414,
+   "(APIServer pid=1346) INFO 12-14 23:37:24 [base.py:283] Multi-modal warmup completed in 14.489s"
+  ],
+  [
+   197.81067214,
+   "(EngineCore pid=1409) INFO 12-14 23:37:24 [cuda.py:239] NVIDIA Confidential Computing not detected via NVML"
+  ],
+  [
+   199.03050075800002,
+   "(EngineCore pid=1409) INFO 12-14 23:37:26 [model_runner.py:412] Loading model from scratch..."
+  ],
+  [
+   199.066346915,
+   ""
+  ],
+  [
+   199.07324985300002,
+   "Fetching 12 files:   0%|          | 0/12 [00:00<?, ?it/s]"
+  ],
+  [
+   199.07325149300001,
+   "Fetching 12 files: 100%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588| 12/12 [00:00<00:00, 1759.23it/s]"
+  ],
+  [
+   203.28609001400002,
+   "(EngineCore pid=1409) INFO 12-14 23:37:30 [cuda.py:608] Using backend AttentionBackendEnum.FLASH_ATTN for vit attention"
+  ],
+  [
+   203.28724412900002,
+   "(EngineCore pid=1409) INFO 12-14 23:37:30 [mm_encoder_attention.py:372] Using AttentionBackendEnum.FLASH_ATTN for MMEncoderAttention."
+  ],
+  [
+   203.32711164100002,
+   "(EngineCore pid=1409) INFO 12-14 23:37:30 [qwen_gdn_linear_attn.py:379] Using Triton/FLA GDN prefill kernel (requested=auto, head_k_dim=128)."
+  ],
+  [
+   203.392428633,
+   "(EngineCore pid=1409) INFO 12-14 23:37:30 [cuda.py:549] Using FLASH_ATTN attention backend out of potential backends: ['FLASH_ATTN', 'FLASHINFER', 'TRITON_ATTN', 'FLEX_ATTENTION']."
+  ],
+  [
+   203.392831792,
+   "(EngineCore pid=1409) INFO 12-14 23:37:30 [flash_attn.py:1131] Using FlashAttention version 2"
+  ],
+  [
+   203.52340653500002,
+   "(EngineCore pid=1409) INFO 12-14 23:37:30 [base_loader.py:95] Initializing model took 4.492422 seconds"
+  ],
+  [
+   203.64909439200002,
+   "(EngineCore pid=1409) INFO 12-14 23:37:30 [weight_utils.py:1154] Filesystem type for checkpoints: EXT4. Checkpoint size: 17.98 GiB. Available RAM: 10.76 GiB."
+  ],
+  [
+   203.649146803,
+   "(EngineCore pid=1409) INFO 12-14 23:37:30 [weight_utils.py:1184] Auto-prefetch is disabled because the filesystem (EXT4) is not a recognized network FS (NFS/Lustre) and the checkpoint size (17.98 GiB) exceeds 90% of available RAM (10.76 GiB)."
+  ],
+  [
+   203.649403689,
+   ""
+  ],
+  [
+   203.649404809,
+   "Loading safetensors checkpoint shards:   0% Completed | 0/4 [00:00<?, ?it/s]"
+  ],
+  [
+   850.15071794,
+   ""
+  ],
+  [
+   850.1507193900001,
+   "Loading safetensors checkpoint shards:  25% Completed | 1/4 [10:46<32:19, 646.50s/it]"
+  ],
+  [
+   1461.204420423,
+   ""
+  ],
+  [
+   1461.2044217530001,
+   "Loading safetensors checkpoint shards:  50% Completed | 2/4 [20:57<20:51, 625.65s/it]"
+  ],
+  [
+   2183.325080017,
+   ""
+  ],
+  [
+   2183.325081447,
+   "Loading safetensors checkpoint shards:  75% Completed | 3/4 [32:59<11:09, 669.70s/it]"
+  ],
+  [
+   2189.5004635789996,
+   "(EngineCore pid=1409) WARNING 12-15 00:10:36 [utils.py:345] Attempted to load weight layers.0.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2201.584539606,
+   "(EngineCore pid=1409) WARNING 12-15 00:10:48 [utils.py:345] Attempted to load weight layers.1.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2213.672114041,
+   "(EngineCore pid=1409) WARNING 12-15 00:11:00 [utils.py:345] Attempted to load weight layers.10.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2224.931225753,
+   "(EngineCore pid=1409) WARNING 12-15 00:11:12 [utils.py:345] Attempted to load weight layers.12.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2248.197426406,
+   "(EngineCore pid=1409) WARNING 12-15 00:11:35 [utils.py:345] Attempted to load weight layers.13.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2260.055828558,
+   "(EngineCore pid=1409) WARNING 12-15 00:11:47 [utils.py:345] Attempted to load weight layers.14.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2280.759624045,
+   "(EngineCore pid=1409) WARNING 12-15 00:12:07 [utils.py:345] Attempted to load weight layers.16.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2292.535562665,
+   "(EngineCore pid=1409) WARNING 12-15 00:12:19 [utils.py:345] Attempted to load weight layers.17.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2304.688115398,
+   "(EngineCore pid=1409) WARNING 12-15 00:12:31 [utils.py:345] Attempted to load weight layers.18.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2325.2647255019997,
+   "(EngineCore pid=1409) WARNING 12-15 00:12:52 [utils.py:345] Attempted to load weight layers.2.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2337.3676048109996,
+   "(EngineCore pid=1409) WARNING 12-15 00:13:04 [utils.py:345] Attempted to load weight layers.20.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2361.574087059,
+   "(EngineCore pid=1409) WARNING 12-15 00:13:28 [utils.py:345] Attempted to load weight layers.21.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2373.867786169,
+   "(EngineCore pid=1409) WARNING 12-15 00:13:41 [utils.py:345] Attempted to load weight layers.22.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2395.3405574659996,
+   "(EngineCore pid=1409) WARNING 12-15 00:14:02 [utils.py:345] Attempted to load weight layers.24.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2407.0753291769997,
+   "(EngineCore pid=1409) WARNING 12-15 00:14:14 [utils.py:345] Attempted to load weight layers.25.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2419.3775135299998,
+   "(EngineCore pid=1409) WARNING 12-15 00:14:26 [utils.py:345] Attempted to load weight layers.26.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2452.6403728829996,
+   "(EngineCore pid=1409) WARNING 12-15 00:14:59 [utils.py:345] Attempted to load weight layers.28.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2477.5286769669997,
+   "(EngineCore pid=1409) WARNING 12-15 00:15:24 [utils.py:345] Attempted to load weight layers.29.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2498.22708354,
+   "(EngineCore pid=1409) WARNING 12-15 00:15:45 [utils.py:345] Attempted to load weight layers.30.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2518.687113508,
+   "(EngineCore pid=1409) WARNING 12-15 00:16:05 [utils.py:345] Attempted to load weight layers.4.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2530.5721263849996,
+   "(EngineCore pid=1409) WARNING 12-15 00:16:17 [utils.py:345] Attempted to load weight layers.5.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2542.749105907,
+   "(EngineCore pid=1409) WARNING 12-15 00:16:29 [utils.py:345] Attempted to load weight layers.6.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2563.955139023,
+   "(EngineCore pid=1409) WARNING 12-15 00:16:51 [utils.py:345] Attempted to load weight layers.8.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2575.7243658549996,
+   "(EngineCore pid=1409) WARNING 12-15 00:17:02 [utils.py:345] Attempted to load weight layers.9.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16"
+  ],
+  [
+   2742.6793500199997,
+   ""
+  ],
+  [
+   2742.67935141,
+   "Loading safetensors checkpoint shards: 100% Completed | 4/4 [42:19<00:00, 626.14s/it]"
+  ],
+  [
+   2742.6794219219996,
+   ""
+  ],
+  [
+   2742.6794223119996,
+   "Loading safetensors checkpoint shards: 100% Completed | 4/4 [42:19<00:00, 634.76s/it]"
+  ],
+  [
+   2742.679423142,
+   ""
+  ],
+  [
+   2742.820880759,
+   "(EngineCore pid=1409) INFO 12-15 00:19:49 [default_loader.py:543] Loading weights took 2539.17 seconds"
+  ],
+  [
+   2744.105537601,
+   "(EngineCore pid=1409) INFO 12-15 00:19:51 [model_runner.py:441] Model loading took 17.57 GiB memory and 2545.351072 seconds"
+  ],
+  [
+   2744.353026026,
+   "(EngineCore pid=1409) INFO 12-15 00:19:51 [topk_topp_sampler.py:119] Using FlashInfer for top-p & top-k sampling."
+  ],
+  [
+   2744.353463076,
+   "(EngineCore pid=1409) INFO 12-15 00:19:51 [torch_utils.py:301] Reducing Torch threads from 2 to 1 for serving. Set OMP_NUM_THREADS in the external environment to override."
+  ],
+  [
+   2744.3622947169997,
+   "(EngineCore pid=1409) INFO 12-15 00:19:51 [interface.py:1120] Setting attention block size to 576 tokens to ensure that attention page size is >= mamba page size."
+  ],
+  [
+   2744.3623459679998,
+   "(EngineCore pid=1409) INFO 12-15 00:19:51 [interface.py:1144] Padding mamba page size by 9.92% to ensure that mamba page size and attention page size are exactly equal."
+  ],
+  [
+   2744.4643984159998,
+   "(EngineCore pid=1409) INFO 12-15 00:19:51 [utils.py:419] Using LBNHC KV cache layout."
+  ],
+  [
+   2750.330645091,
+   "(EngineCore pid=1409) INFO 12-15 00:19:57 [encoder_runner.py:131] Encoder cache will be initialized with a budget of 16384 tokens, and profiled with 1 image items of the maximum feature size."
+  ],
+  [
+   2837.971897119,
+   "[rank0]:[W1215 00:21:25.099388051 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 268435456 bytes (free: 232194048, total: 23684841472)."
+  ],
+  [
+   2919.889188282,
+   "2026-12-15 00:22:47,053 - INFO - core.py:635 - flashinfer.jit: Building JIT module sampling; this can take several minutes on first use."
+  ],
+  [
+   3026.161136372,
+   "(EngineCore pid=1409) INFO 12-15 00:24:33 [gpu_worker.py:795] Available KV cache memory: 1.28 GiB"
+  ],
+  [
+   3026.251767193,
+   "(EngineCore pid=1409) INFO 12-15 00:24:33 [kv_cache_utils.py:861] kv cache group sizes (576, 576, 576, 576)"
+  ],
+  [
+   3026.2518139639997,
+   "(EngineCore pid=1409) INFO 12-15 00:24:33 [kv_cache_utils.py:862] kv lcm block sizes 576"
+  ],
+  [
+   3026.406333438,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757] EngineCore failed to start."
+  ],
+  [
+   3026.4063346579997,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757] Traceback (most recent call last):"
+  ],
+  [
+   3026.406335448,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core.py\", line 1728, in run_engine_core"
+  ],
+  [
+   3026.406335998,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     engine_core = EngineCoreProc(*args, engine_index=dp_rank, **kwargs)"
+  ],
+  [
+   3026.406336398,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.406336918,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/tracing/otel.py\", line 175, in sync_wrapper"
+  ],
+  [
+   3026.406337298,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     return func(*args, **kwargs)"
+  ],
+  [
+   3026.4063376179997,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]            ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.406337978,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core.py\", line 1399, in __init__"
+  ],
+  [
+   3026.4063383579996,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     super().__init__("
+  ],
+  [
+   3026.406338708,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core.py\", line 177, in __init__"
+  ],
+  [
+   3026.406339068,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     kv_cache_config = self._initialize_kv_caches(vllm_config)"
+  ],
+  [
+   3026.406339408,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.406339718,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/tracing/otel.py\", line 175, in sync_wrapper"
+  ],
+  [
+   3026.406340018,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     return func(*args, **kwargs)"
+  ],
+  [
+   3026.406340318,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]            ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.406340648,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core.py\", line 404, in _initialize_kv_caches"
+  ],
+  [
+   3026.4063409679998,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     self.model_executor.initialize_from_config(kv_cache_configs)"
+  ],
+  [
+   3026.4063419279996,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/executor/abstract.py\", line 132, in initialize_from_config"
+  ],
+  [
+   3026.406342278,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     self.collective_rpc(\"initialize_from_config\", args=(kv_cache_configs,))"
+  ],
+  [
+   3026.4063426079997,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/executor/uniproc_executor.py\", line 103, in collective_rpc"
+  ],
+  [
+   3026.4063429579996,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     result = run_method(self.driver_worker, method, args, kwargs)"
+  ],
+  [
+   3026.406343288,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.406343568,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/serial_utils.py\", line 508, in run_method"
+  ],
+  [
+   3026.406343848,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     return func(*args, **kwargs)"
+  ],
+  [
+   3026.4063441179997,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]            ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.406344388,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/worker/worker_base.py\", line 375, in initialize_from_config"
+  ],
+  [
+   3026.406344708,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     self.worker.initialize_from_config(kv_cache_config)  # type: ignore"
+  ],
+  [
+   3026.406345048,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.406345508,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/tracing/otel.py\", line 175, in sync_wrapper"
+  ],
+  [
+   3026.4063458279998,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     return func(*args, **kwargs)"
+  ],
+  [
+   3026.4063460879997,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]            ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.406346418,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/worker/gpu_worker.py\", line 937, in initialize_from_config"
+  ],
+  [
+   3026.406346708,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     self.model_runner.initialize_kv_cache("
+  ],
+  [
+   3026.406347098,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/worker/gpu/model_runner.py\", line 792, in initialize_kv_cache"
+  ],
+  [
+   3026.406348058,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     cudagraph_mode = self.compilation_config.resolve_cudagraph_mode_and_sizes("
+  ],
+  [
+   3026.4063484579997,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.406348788,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]   File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/config/compilation.py\", line 1674, in resolve_cudagraph_mode_and_sizes"
+  ],
+  [
+   3026.4063494979996,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757]     raise ValueError("
+  ],
+  [
+   3026.406350468,
+   "(EngineCore pid=1409) ERROR 12-15 00:24:33 [core.py:1757] ValueError: max_num_seqs (256) exceeds available Mamba cache blocks (72). Each decode sequence requires one Mamba cache block, so CUDA graph capture cannot proceed. Please lower max_num_seqs to at most 72 or increase gpu_memory_utilization."
+  ],
+  [
+   3026.407075224,
+   "Process EngineCore:"
+  ],
+  [
+   3026.40918776,
+   "Traceback (most recent call last):"
+  ],
+  [
+   3026.4094801359997,
+   "  File \"/usr/local/lib/python3.12/multiprocessing/process.py\", line 314, in _bootstrap"
+  ],
+  [
+   3026.4094810459997,
+   "    self.run()"
+  ],
+  [
+   3026.409487426,
+   "  File \"/usr/local/lib/python3.12/multiprocessing/process.py\", line 108, in run"
+  ],
+  [
+   3026.4094878859996,
+   "    self._target(*self._args, **self._kwargs)"
+  ],
+  [
+   3026.4094883559997,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core.py\", line 1761, in run_engine_core"
+  ],
+  [
+   3026.409488756,
+   "    raise e"
+  ],
+  [
+   3026.4094890759998,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core.py\", line 1728, in run_engine_core"
+  ],
+  [
+   3026.4094894759996,
+   "    engine_core = EngineCoreProc(*args, engine_index=dp_rank, **kwargs)"
+  ],
+  [
+   3026.4094899359998,
+   "                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.4094968259997,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/tracing/otel.py\", line 175, in sync_wrapper"
+  ],
+  [
+   3026.409497307,
+   "    return func(*args, **kwargs)"
+  ],
+  [
+   3026.4094977669997,
+   "           ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.4094982369998,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core.py\", line 1399, in __init__"
+  ],
+  [
+   3026.4094986769996,
+   "    super().__init__("
+  ],
+  [
+   3026.4094990569997,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core.py\", line 177, in __init__"
+  ],
+  [
+   3026.409499457,
+   "    kv_cache_config = self._initialize_kv_caches(vllm_config)"
+  ],
+  [
+   3026.4095004369997,
+   "                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.409500837,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/tracing/otel.py\", line 175, in sync_wrapper"
+  ],
+  [
+   3026.409501177,
+   "    return func(*args, **kwargs)"
+  ],
+  [
+   3026.409501487,
+   "           ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.409501827,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core.py\", line 404, in _initialize_kv_caches"
+  ],
+  [
+   3026.409502137,
+   "    self.model_executor.initialize_from_config(kv_cache_configs)"
+  ],
+  [
+   3026.409509907,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/executor/abstract.py\", line 132, in initialize_from_config"
+  ],
+  [
+   3026.409510337,
+   "    self.collective_rpc(\"initialize_from_config\", args=(kv_cache_configs,))"
+  ],
+  [
+   3026.4095106769996,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/executor/uniproc_executor.py\", line 103, in collective_rpc"
+  ],
+  [
+   3026.409511027,
+   "    result = run_method(self.driver_worker, method, args, kwargs)"
+  ],
+  [
+   3026.4095113669996,
+   "             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.4095117069996,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/serial_utils.py\", line 508, in run_method"
+  ],
+  [
+   3026.4095120869997,
+   "    return func(*args, **kwargs)"
+  ],
+  [
+   3026.409512457,
+   "           ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.409516747,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/worker/worker_base.py\", line 375, in initialize_from_config"
+  ],
+  [
+   3026.4095171669996,
+   "    self.worker.initialize_from_config(kv_cache_config)  # type: ignore"
+  ],
+  [
+   3026.4095175569996,
+   "    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.409521397,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/tracing/otel.py\", line 175, in sync_wrapper"
+  ],
+  [
+   3026.409521787,
+   "    return func(*args, **kwargs)"
+  ],
+  [
+   3026.409522137,
+   "           ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.409525617,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/worker/gpu_worker.py\", line 937, in initialize_from_config"
+  ],
+  [
+   3026.4095260669997,
+   "    self.model_runner.initialize_kv_cache("
+  ],
+  [
+   3026.409530127,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/worker/gpu/model_runner.py\", line 792, in initialize_kv_cache"
+  ],
+  [
+   3026.409530597,
+   "    cudagraph_mode = self.compilation_config.resolve_cudagraph_mode_and_sizes("
+  ],
+  [
+   3026.4095311769997,
+   "                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3026.4095381569996,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/config/compilation.py\", line 1674, in resolve_cudagraph_mode_and_sizes"
+  ],
+  [
+   3026.4095385769997,
+   "    raise ValueError("
+  ],
+  [
+   3026.4095424869997,
+   "ValueError: max_num_seqs (256) exceeds available Mamba cache blocks (72). Each decode sequence requires one Mamba cache block, so CUDA graph capture cannot proceed. Please lower max_num_seqs to at most 72 or increase gpu_memory_utilization."
+  ],
+  [
+   3061.609433757,
+   "(APIServer pid=1346) INFO 12-15 00:25:08 [utils.py:628] [shutdown] Process manager: send sigterm to process EngineCore"
+  ],
+  [
+   3061.9499289349997,
+   "Traceback (most recent call last):"
+  ],
+  [
+   3061.9499362049996,
+   "  File \"/home/ubuntu/vllm-env/bin/vllm\", line 10, in <module>"
+  ],
+  [
+   3061.9504662659997,
+   "    sys.exit(main())"
+  ],
+  [
+   3061.9505019069998,
+   "             ^^^^^^"
+  ],
+  [
+   3061.9505046669997,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/entrypoints/cli/main.py\", line 117, in main"
+  ],
+  [
+   3061.951671893,
+   "    args.dispatch_function(args)"
+  ],
+  [
+   3061.951702503,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/entrypoints/cli/serve.py\", line 156, in cmd"
+  ],
+  [
+   3061.952255455,
+   "    uvloop.run(run_server(args))"
+  ],
+  [
+   3061.9522877659997,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/uvloop/__init__.py\", line 96, in run"
+  ],
+  [
+   3061.9535767039997,
+   "    return __asyncio.run("
+  ],
+  [
+   3061.953577164,
+   "           ^^^^^^^^^^^^^^"
+  ],
+  [
+   3061.953580164,
+   "  File \"/usr/local/lib/python3.12/asyncio/runners.py\", line 195, in run"
+  ],
+  [
+   3061.984167993,
+   "    return runner.run(main)"
+  ],
+  [
+   3061.984176133,
+   "           ^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3061.9841767529997,
+   "  File \"/usr/local/lib/python3.12/asyncio/runners.py\", line 118, in run"
+  ],
+  [
+   3061.9842456049996,
+   "    return self._loop.run_until_complete(task)"
+  ],
+  [
+   3061.984251345,
+   "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3061.9842518349997,
+   "  File \"uvloop/loop.pyx\", line 1515, in uvloop.loop.Loop.run_until_complete"
+  ],
+  [
+   3061.985497062,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/uvloop/__init__.py\", line 48, in wrapper"
+  ],
+  [
+   3061.985546733,
+   "    return await main"
+  ],
+  [
+   3061.9855606829997,
+   "           ^^^^^^^^^^"
+  ],
+  [
+   3061.9855609829997,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/entrypoints/launchers/api_server/entry.py\", line 176, in run_server"
+  ],
+  [
+   3062.051747433,
+   "    await run_server_worker(listen_address, sock, args, **uvicorn_kwargs)"
+  ],
+  [
+   3062.0517784239996,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/entrypoints/launchers/api_server/entry.py\", line 190, in run_server_worker"
+  ],
+  [
+   3062.0518523849996,
+   "    async with build_async_engine_client("
+  ],
+  [
+   3062.051853185,
+   "               ^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3062.0518537549997,
+   "  File \"/usr/local/lib/python3.12/contextlib.py\", line 210, in __aenter__"
+  ],
+  [
+   3062.0773186879997,
+   "    return await anext(self.gen)"
+  ],
+  [
+   3062.077334349,
+   "           ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3062.077334609,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/entrypoints/launchers/api_server/entry.py\", line 60, in build_async_engine_client"
+  ],
+  [
+   3062.0773896799997,
+   "    async with build_async_engine_client_from_engine_args("
+  ],
+  [
+   3062.07739004,
+   "               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3062.07739275,
+   "  File \"/usr/local/lib/python3.12/contextlib.py\", line 210, in __aenter__"
+  ],
+  [
+   3062.077451311,
+   "    return await anext(self.gen)"
+  ],
+  [
+   3062.0774758019998,
+   "           ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3062.0774761619996,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/entrypoints/launchers/api_server/entry.py\", line 94, in build_async_engine_client_from_engine_args"
+  ],
+  [
+   3062.077531223,
+   "    async_llm = AsyncLLM.from_vllm_config("
+  ],
+  [
+   3062.0775315429996,
+   "                ^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3062.077534563,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/async_llm.py\", line 265, in from_vllm_config"
+  ],
+  [
+   3062.0781049959996,
+   "    return cls("
+  ],
+  [
+   3062.078105316,
+   "           ^^^^"
+  ],
+  [
+   3062.0781056359997,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/async_llm.py\", line 194, in __init__"
+  ],
+  [
+   3062.0781690169997,
+   "    self.engine_core = EngineCoreClient.make_async_mp_client("
+  ],
+  [
+   3062.078171487,
+   "                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3062.078173907,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/tracing/otel.py\", line 175, in sync_wrapper"
+  ],
+  [
+   3062.078644448,
+   "    return func(*args, **kwargs)"
+  ],
+  [
+   3062.0786744479997,
+   "           ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3062.078674778,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core_client.py\", line 183, in make_async_mp_client"
+  ],
+  [
+   3062.162885683,
+   "    return AsyncMPClient("
+  ],
+  [
+   3062.162886153,
+   "           ^^^^^^^^^^^^^^"
+  ],
+  [
+   3062.162889553,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/tracing/otel.py\", line 175, in sync_wrapper"
+  ],
+  [
+   3062.162975245,
+   "    return func(*args, **kwargs)"
+  ],
+  [
+   3062.163006206,
+   "           ^^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3062.163006536,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core_client.py\", line 1195, in __init__"
+  ],
+  [
+   3062.1631958,
+   "    super().__init__("
+  ],
+  [
+   3062.1631964,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core_client.py\", line 729, in __init__"
+  ],
+  [
+   3062.1633112229997,
+   "    with launch_core_engines("
+  ],
+  [
+   3062.163311633,
+   "         ^^^^^^^^^^^^^^^^^^^^"
+  ],
+  [
+   3062.163311903,
+   "  File \"/usr/local/lib/python3.12/contextlib.py\", line 144, in __exit__"
+  ],
+  [
+   3062.163368774,
+   "    next(self.gen)"
+  ],
+  [
+   3062.163398894,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/utils.py\", line 1393, in launch_core_engines"
+  ],
+  [
+   3062.1645501099997,
+   "    wait_for_engine_startup("
+  ],
+  [
+   3062.1645528299996,
+   "  File \"/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/utils.py\", line 1477, in wait_for_engine_startup"
+  ],
+  [
+   3062.164746894,
+   "    raise RuntimeError("
+  ],
+  [
+   3062.1647472239997,
+   "RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}"
+  ]
+ ]
+}

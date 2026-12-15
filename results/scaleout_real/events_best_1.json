@@ -1,0 +1,1 @@
+{"tag": "best_1", "trigger_s": 75.1, "ready_s": 300.4, "added_s": 300.6, "startup_s": 225.3, "served_r0": 2408, "served_r1": 1092, "ready_after_load": false, "boot": true, "disk_mbps": "125", "rule": {"RATE1": "1.5", "RATE2": "5", "SWITCH": "60", "NREQ": "3500", "SIGNAL": "waiting", "QHI": "4"}}

@@ -1,0 +1,1 @@
+{"name": "ami_fsr_1", "instance_type": "g6e.xlarge", "image": "ami-0b8b3c5e10e5773e8", "instance": "i-0a3e2ad45583c51a9", "start_call_epoch": 1797295626.031, "start_ok_epoch": 1797295628.760, "start_tries": 1, "running_epoch": 1797295637.284, "ssh_epoch": 1797295651.928}

@@ -1,0 +1,8 @@
+312372dbff94f743385d823f1d13b90e1093f00c732eb2e510325000071a69f8
+75f3c3f231d30977a467b00bb7cf806952adef00ea12cc069cb6ab23d4aeddf1
+images (record these with the results):
+ghcr.io/llm-d/llm-d-router-endpoint-picker:main sha256:25b6aa75963360c6d975bddbebb197e527ce46c77afa5b6b69a7fa23596826f4
+docker.io/envoyproxy/envoy:distroless-v1.33.2 sha256:85500e28ed088ec39ff0adc1be3d358a8ad062926aaa62c36b28bde00919e4e8
+envoy ready: LIVE
+envoy -> epp:
+ext_proc::127.0.0.1:9002::health_flags::healthy

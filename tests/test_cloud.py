@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 from experiments.cloud import (AuthError, AwsCli, CapacityError, CloudError, Guard, Instance,
-                               NotAllowed, Ssh, SshHost, classify_error, remote_launch)
+                               NotAllowed, Ssh, SshHost, SshTunnel, classify_error,
+                               remote_launch)
 from experiments.fake_cloud import FakeCloud
 
 FAKE_AWS = """#!{python}
@@ -156,3 +159,33 @@ def test_guard_marks_a_start_request_in_flight(tmp_path: Path) -> None:
     g = Guard(Watched(["i-a"], tmp_path), ["i-a"], max_running=1)
     g.start("i-a")
     assert seen == [{"i-a"}] and g.starting == set()
+
+
+def test_a_tunnel_reads_ssh_messages_so_ssh_never_blocks(tmp_path: Path) -> None:
+    # ssh prints a line for every refused connection while vLLM is still starting.
+    # Unread, those lines filled the pipe, ssh blocked, and the tunnel froze.
+    done = tmp_path / "done"
+    code = ("import pathlib, sys, time\n"
+            "for i in range(50000):\n"
+            "    sys.stderr.write(f'channel {i}: open failed: connect failed: refused\\n')\n"
+            "sys.stderr.flush()\n"
+            f"pathlib.Path({str(done)!r}).touch()\n"
+            "time.sleep(60)\n")
+
+    async def go() -> tuple[bool, list[str]]:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", code, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        t = SshTunnel("http://127.0.0.1:1", proc)
+        t.start_reading()
+        loop = asyncio.get_running_loop()
+        end = loop.time() + 20
+        while not done.exists() and loop.time() < end:
+            await asyncio.sleep(0.05)
+        wrote_all = done.exists()
+        await asyncio.wait_for(t.close(), 15)
+        return wrote_all, list(t.messages)
+
+    wrote_all, kept = asyncio.run(go())
+    assert wrote_all  # never blocked on a full pipe
+    assert len(kept) == 20 and kept[-1].startswith("channel 49999:")

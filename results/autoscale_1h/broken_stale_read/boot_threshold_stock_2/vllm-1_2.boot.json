@@ -1,0 +1,16 @@
+{
+ "name": "vllm-1_2",
+ "instance": "i-00ec1466bdb66e095",
+ "t0_epoch": 1797239298.8619,
+ "milestones": {
+  "start_call": 0.002,
+  "start_ok": 1.769
+ },
+ "start_tries": 1,
+ "public_ip": null,
+ "private_ip": null,
+ "error": "i-00ec1466bdb66e095 is stopped, waiting for running",
+ "vllm_reported": [],
+ "vllm_exit_code": null,
+ "first_request_s": null
+}

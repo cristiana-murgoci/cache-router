@@ -11,12 +11,15 @@
 #   ./coldstart_breakdown.sh prep stock|shipped   set the compile caches before the machine
 #                                           is stopped (for "boot", below)
 #   ./coldstart_breakdown.sh boot NAME WHERE [ARGS]   one start right after a real boot;
-#                                           WHERE is ebs (model on the network disk), nvme_dl
+#                                           WHERE is ebs (model on the network disk), ebs_ahead
+#                                           (the same, read ahead as start_best.sh does), nvme_dl
 #                                           (vLLM downloads it to the empty local NVMe disk)
 #                                           or nvme_dl_prefetch (a helper downloads it from the
 #                                           moment of launch); honours PYPREFETCH=1
 #   ./coldstart_breakdown.sh filelist       which files a start reads (for PYPREFETCH)
-#   ./coldstart_breakdown.sh helpers        start the download and read-ahead helpers, return
+#   ./coldstart_breakdown.sh helpers [disk|download]  start the read-ahead helpers and return:
+#                                           model from this machine's disk (default), or
+#                                           downloaded to the local NVMe disk
 #   ./coldstart_breakdown.sh models [ROUNDS]  other models (MODELS="id:maxlen ..."), model on NVMe
 #   ./coldstart_breakdown.sh cpufix [ROUNDS]  text-only starts and reading the Python files
 #                                           ahead, each from a dropped page cache
@@ -155,7 +158,7 @@ run() {  # run NAME [vllm serve arguments]; honours PREFETCH=1, DLPREFETCH=1, PY
     if [ "${DLPREFETCH:-0}" = 1 ]; then dlweights "$hub" > "$OUT/$name.download.json" & fi
     if [ "${PYPREFETCH:-0}" = 1 ]; then readfiles ~/startup_files.txt > "$OUT/$name.pyprefetch.json" & fi
     HF_HUB_CACHE="$hub" python coldstart.py --model "$MODEL" --out "$OUT/$name.json" \
-        -- --max-model-len "$MAXLEN" "$@" | grep -E "ready after" | sed "s/^ */$name: /"
+        --timeout "${CS_TIMEOUT:-1800}" -- --max-model-len "$MAXLEN" "$@" | grep -E "ready after" | sed "s/^ */$name: /"
     wait
 }
 
@@ -242,6 +245,9 @@ rest)
     touch "$OUT/rest.done"
     ;;
 prep)
+    # hf_xet's chunk cache lives on this disk and survives a stop: clear it, so a
+    # "download" after the next boot really comes from the network
+    rm -rf ~/.cache/huggingface/xet
     case "${2:-}" in
     stock) wipe; dates_now ;;
     shipped) [ -s ~/bundle_in.tgz ] || { echo "missing ~/bundle_in.tgz" >&2; exit 2; }; shipped ;;
@@ -259,25 +265,49 @@ boot)
     } > "$OUT/$name.boot.txt"
     case "$where" in
     ebs) run "$name" "$@" ;;
+    ebs_ahead)  # as start_best.sh: the Python files, then the weights, read ahead from this disk
+        "$0" helpers disk || exit 3
+        run "$name" "$@"
+        cp ~/helpers_pyprefetch.json "$OUT/$name.pyprefetch.json" 2> /dev/null
+        cp ~/helpers_weights.json "$OUT/$name.prefetch.json" 2> /dev/null
+        ;;
     nvme_dl | nvme_dl_prefetch)
         t=$(date +%s.%N)
         base=$(nvme_base) || { echo "no NVMe disk" >&2; exit 3; }
         echo "nvme_ready_s $(awk -v a="$(date +%s.%N)" -v b="$t" 'BEGIN { printf "%.2f", a - b }')" >> "$OUT/$name.boot.txt"
         hub=$base/hub_dl; rm -rf "$hub"; mkdir -p "$hub"
+        export HF_XET_CACHE=$base/xet_cache  # on the NVMe disk, which is empty after every boot
         if [ "$where" = nvme_dl_prefetch ]; then DLPREFETCH=1 HUBDIR=$hub run "$name" "$@"
         else HUBDIR=$hub run "$name" "$@"; fi
         ;;
-    *) echo "WHERE must be ebs, nvme_dl or nvme_dl_prefetch" >&2; exit 2 ;;
+    *) echo "WHERE must be ebs, ebs_ahead, nvme_dl or nvme_dl_prefetch" >&2; exit 2 ;;
     esac
     ;;
 helpers)
-    # For a real scale-out right after a boot: start the model download to the
-    # local NVMe disk and the Python read-ahead in the background, write the hub
-    # directory to ~/hub_dl.path, and return at once.
-    base=$(nvme_base) || { echo "no NVMe disk" >&2; exit 3; }
-    hub=$base/hub_dl; rm -rf "$hub"; mkdir -p "$hub"; echo "$hub" > ~/hub_dl.path
-    nohup bash -c "$(declare -f dlweights); VENV=$VENV MODEL=$MODEL dlweights $hub" > ~/helpers_download.json 2>&1 < /dev/null &
-    [ -s ~/startup_files.txt ] && { nohup bash -c "$(declare -f readfiles); readfiles ~/startup_files.txt" > ~/helpers_pyprefetch.json 2>&1 < /dev/null & }
+    # For a real scale-out right after a boot: start reading ahead in the
+    # background, write the hub directory the server should use to
+    # ~/hub_dl.path, and return at once.
+    #   disk (default): the model already on this machine's own disk. The Python
+    #       files are read into memory first, then the weights, so that the
+    #       server's imports do not wait behind the weights for the disk.
+    #   download: a helper downloads the model to the empty local NVMe disk
+    #       while the Python files are read (used before 13 Dec 2026).
+    rm -f ~/helpers_*.json
+    case "${2:-disk}" in
+    disk)
+        echo "$HUB" > ~/hub_dl.path
+        nohup bash -c "$(declare -f readfiles readweights)
+            [ -s ~/startup_files.txt ] && readfiles ~/startup_files.txt > ~/helpers_pyprefetch.json
+            MODEL_DIR=$MODEL_DIR readweights $HUB > ~/helpers_weights.json" > /dev/null 2>&1 < /dev/null &
+        ;;
+    download)
+        base=$(nvme_base) || { echo "no NVMe disk" >&2; exit 3; }
+        hub=$base/hub_dl; rm -rf "$hub"; mkdir -p "$hub"; echo "$hub" > ~/hub_dl.path
+        nohup bash -c "$(declare -f dlweights); VENV=$VENV MODEL=$MODEL dlweights $hub" > ~/helpers_download.json 2>&1 < /dev/null &
+        [ -s ~/startup_files.txt ] && { nohup bash -c "$(declare -f readfiles); readfiles ~/startup_files.txt" > ~/helpers_pyprefetch.json 2>&1 < /dev/null & }
+        ;;
+    *) echo "usage: $0 helpers [disk|download]" >&2; exit 2 ;;
+    esac
     exit 0
     ;;
 filelist)
@@ -302,12 +332,13 @@ models)
     ROUNDS=${2:-2}
     base=$(nvme_base) || { echo "no NVMe disk" >&2; exit 3; }
     mhub=$base/hub_models; mkdir -p "$mhub"
+    failed=0
     for spec in ${MODELS:-Qwen/Qwen3-8B:32768 Qwen/Qwen3.5-27B-FP8:16384 Qwen/Qwen3.5-35B-A3B-FP8:8192}; do
         MODEL=${spec%:*}; MAXLEN=${spec##*:}; MODEL_DIR="models--${MODEL//\//--}"
         tag=$(echo "${MODEL#*/}" | tr 'A-Z.' 'a-z_')
         if [ ! -f "$mhub/$MODEL_DIR/.complete" ]; then
             dlweights "$mhub" > "$OUT/${tag}.download.json" && touch "$mhub/$MODEL_DIR/.complete" \
-                || { echo "$MODEL: download failed"; continue; }
+                || { echo "$MODEL: download failed"; failed=1; continue; }
         fi
         for i in $(seq 1 "$ROUNDS"); do
             wipe; dates_now; drop; HUBDIR=$mhub run "${tag}_stock_cold_$i"
@@ -318,7 +349,7 @@ models)
     done
     MODEL=Qwen/Qwen3.5-9B; MODEL_DIR=models--Qwen--Qwen3.5-9B
     [ -s ~/bundle_in.tgz ] && shipped  # leave the machine as the other modes expect it
-    touch "$OUT/models.done"
+    if [ $failed = 0 ]; then touch "$OUT/models.done"; else echo "some downloads failed; models.done not written"; fi
     ;;
 cpufix)
     [ -s ~/bundle_in.tgz ] || { echo "missing ~/bundle_in.tgz" >&2; exit 2; }

@@ -1,0 +1,38 @@
+vllm_env: venv=/home/ubuntu/vllm-env cuda_home=/usr/local/cuda ninja=/home/ubuntu/vllm-env/bin/ninja nvcc=/usr/local/cuda/bin/nvcc
+server never became healthy; last log lines:
+    File "/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+      return func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^
+    File "/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core_client.py", line 1195, in __init__
+      super().__init__(
+    File "/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core_client.py", line 729, in __init__
+      with launch_core_engines(
+           ^^^^^^^^^^^^^^^^^^^^
+    File "/usr/local/lib/python3.12/contextlib.py", line 144, in __exit__
+      next(self.gen)
+    File "/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/utils.py", line 1393, in launch_core_engines
+      wait_for_engine_startup(
+    File "/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/utils.py", line 1477, in wait_for_engine_startup
+      raise RuntimeError(
+  RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+port_g5: ready after None s, first token after None s
+done 00:25:11
+vllm_env: venv=/home/ubuntu/vllm-env cuda_home=/usr/local/cuda ninja=/home/ubuntu/vllm-env/bin/ninja nvcc=/usr/local/cuda/bin/nvcc
+server never became healthy; last log lines:
+    File "/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+      return func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^
+    File "/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core_client.py", line 1195, in __init__
+      super().__init__(
+    File "/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/core_client.py", line 729, in __init__
+      with launch_core_engines(
+           ^^^^^^^^^^^^^^^^^^^^
+    File "/usr/local/lib/python3.12/contextlib.py", line 144, in __exit__
+      next(self.gen)
+    File "/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/utils.py", line 1393, in launch_core_engines
+      wait_for_engine_startup(
+    File "/home/ubuntu/vllm-env/lib/python3.12/site-packages/vllm/v1/engine/utils.py", line 1477, in wait_for_engine_startup
+      raise RuntimeError(
+  RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+port_g5_stock: ready after None s, first token after None s
+done 00:32:16

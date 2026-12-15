@@ -1,6 +1,6 @@
 """llm-d's default scheduler against load-only routing on the two real GPUs.
 
-    python3 -m experiments.analyze_routing
+    python3 -m experiments.analyze_routing [RESULTS_DIR]   # default results/routing_gpu
 
 Reads the runs that experiments/llmd/routing_run.sh produced
 (results/routing_gpu/results.jsonl, one CSV of requests and one TSV of queue
@@ -17,6 +17,7 @@ server reports it, otherwise from its /metrics counters for the whole run.
 from __future__ import annotations
 
 import statistics
+import sys
 from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
@@ -148,11 +149,15 @@ def figure(runs: list[RealRun], stats: dict[str, Stats]) -> None:
     fig.text(0.05, 0.875, f"Dots: one 120 s run each ({n} seeds). Bars and numbers: the mean. "
              "vLLM 0.34, Qwen3.5-9B, 2 L40S.", fontsize=11.5, color=MUTED)
     FIGS.mkdir(parents=True, exist_ok=True)
-    fig.savefig(FIGS / "routing_real.png", dpi=200)
+    suffix = "" if RUNS.name == "routing_gpu" else f"_{RUNS.name}"
+    fig.savefig(FIGS / f"routing_real{suffix}.png", dpi=200)
     plt.close(fig)
 
 
 def main() -> None:
+    global RUNS
+    if len(sys.argv) > 1:
+        RUNS = Path(sys.argv[1]).resolve()
     runs = load_runs(RUNS, None)
     if not runs:
         raise SystemExit(f"no finished runs in {RUNS / 'results.jsonl'}")

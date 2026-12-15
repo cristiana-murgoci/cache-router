@@ -1,0 +1,1 @@
+{"name": "ami_lazy_1", "instance_type": "g6e.xlarge", "image": "ami-0b8b3c5e10e5773e8", "instance": "i-0c7bbb908196f25bb", "start_call_epoch": 1797286223.771, "start_ok_epoch": 1797286370.945, "start_tries": 5, "running_epoch": 1797286377.325, "ssh_epoch": 1797286424.719}

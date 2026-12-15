@@ -22,8 +22,9 @@ import json
 import socket
 import subprocess
 import time
+from collections import deque
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -218,10 +219,27 @@ class DirectTunnel:
 
 @dataclass
 class SshTunnel:
-    """`ssh -N -L`: a local port forwarded to the machine's vLLM port."""
+    """`ssh -N -L`: a local port forwarded to the machine's vLLM port.
+
+    ssh's messages are read as they come and only the last few are kept. Left
+    unread, they fill the pipe (ssh prints a line for each refused connection while
+    vLLM is still starting), ssh then blocks writing them and stops forwarding, and
+    wait() never returns because the pipe is never read to its end.
+    """
 
     base: str
     proc: asyncio.subprocess.Process
+    messages: deque[str] = field(default_factory=lambda: deque(maxlen=20))
+    reader: asyncio.Task[None] | None = None
+
+    def start_reading(self) -> None:
+        if self.reader is None and self.proc.stderr is not None:
+            self.reader = asyncio.ensure_future(self._read(self.proc.stderr))
+
+    async def _read(self, stream: asyncio.StreamReader) -> None:
+        while chunk := await stream.read(4096):
+            self.messages.extend(line for line in chunk.decode(errors="replace").splitlines()
+                                 if line.strip())
 
     async def close(self) -> None:
         if self.proc.returncode is None:
@@ -230,7 +248,13 @@ class SshTunnel:
                 await asyncio.wait_for(self.proc.wait(), 5.0)
             except TimeoutError:
                 self.proc.kill()
-                await self.proc.wait()
+                try:
+                    await asyncio.wait_for(self.proc.wait(), 5.0)
+                except TimeoutError:
+                    pass  # killed; never hold the caller up
+        if self.reader is not None:
+            self.reader.cancel()
+            await asyncio.gather(self.reader, return_exceptions=True)
 
 
 def free_port() -> int:
@@ -291,24 +315,27 @@ class Ssh:
     async def tunnel(self, host: str, remote_port: int, timeout_s: float = 30.0) -> SshTunnel:
         local = free_port()
         argv = self.argv(host)
-        argv[1:1] = ["-N", "-o", "ExitOnForwardFailure=yes",
+        argv[1:1] = ["-N", "-o", "ExitOnForwardFailure=yes", "-o", "LogLevel=ERROR",
                      "-L", f"127.0.0.1:{local}:127.0.0.1:{remote_port}"]
         proc = await asyncio.create_subprocess_exec(
             *argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE)
+        t = SshTunnel(f"http://127.0.0.1:{local}", proc)
+        t.start_reading()
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout_s
         try:
             while loop.time() < deadline:
                 if proc.returncode is not None:
-                    err = (await proc.stderr.read()).decode(errors="replace") if proc.stderr else ""
-                    raise CloudError(f"ssh tunnel to {host} failed: {err.strip()}")
+                    if t.reader is not None:
+                        await asyncio.wait({t.reader}, timeout=2.0)
+                    raise CloudError(f"ssh tunnel to {host} failed: {' | '.join(t.messages)}")
                 if await _port_open(local):
-                    return SshTunnel(f"http://127.0.0.1:{local}", proc)
+                    return t
                 await asyncio.sleep(0.2)
             raise CloudError(f"ssh tunnel to {host}: not up after {timeout_s:.0f} s")
         except BaseException:  # failed or cancelled: leave no ssh process behind
-            await SshTunnel("", proc).close()
+            await t.close()
             raise
 
 
@@ -348,10 +375,35 @@ class SshHost:
                                    connect_timeout_s=3)
         return rc == 0
 
-    async def open(self, inst: Instance) -> Tunnel:
+    async def open(self, inst: Instance, tries: int = 4, pause_s: float = 5.0) -> Tunnel:
+        """Arm the machine's power-off backstop, then open the tunnel to vLLM.
+
+        The backstop comes first, so that a start that fails after this point can
+        never leave a machine running unattended (for example when the AWS sign-in
+        has expired and it cannot be stopped). Both steps are tried several times:
+        right after a boot, sshd can stop answering for a few seconds after it
+        first did (seen on 13 Dec 2026)."""
         if self.private:
             return DirectTunnel(f"http://{self.address(inst)}:{self.port}")
-        return await self.ssh.tunnel(self.address(inst), self.port)
+        addr = self.address(inst)
+        if self.poweroff_min > 0:
+            armed = f"sudo shutdown -h +{self.poweroff_min} > /dev/null 2>&1"
+            for i in range(tries):
+                rc, _ = await self.ssh.run(addr, armed, timeout_s=30.0, connect_timeout_s=10)
+                if rc == 0:
+                    break
+                if i < tries - 1:
+                    await asyncio.sleep(pause_s)
+        last: CloudError | None = None
+        for i in range(tries):
+            try:
+                return await self.ssh.tunnel(addr, self.port)
+            except CloudError as e:
+                last = e
+                if i < tries - 1:
+                    await asyncio.sleep(pause_s)
+        assert last is not None
+        raise last
 
     def launch_command(self, inst: Instance) -> list[str]:
         return self.ssh.argv(self.address(inst)) + [remote_launch(self.launcher,

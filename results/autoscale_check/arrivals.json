@@ -1,0 +1,21 @@
+{
+ "trace": "azure_code_1week.csv",
+ "window_start_utc": "2024-05-14 09:00",
+ "hours": 0.1,
+ "requests_in_window": 2471,
+ "raw_peak_rps_5min": 7.25,
+ "target_peak_rps_5min": 6.0,
+ "keep_probability": 0.8275862068965517,
+ "seed": 1,
+ "requests_kept": 2029,
+ "kept_peak_rps_5min": 5.97,
+ "kept_mean_rps": 5.636,
+ "kept_per_minute": [
+  238,
+  334,
+  308,
+  314,
+  356,
+  479
+ ]
+}

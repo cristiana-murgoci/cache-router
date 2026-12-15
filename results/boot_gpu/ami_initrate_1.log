@@ -1,0 +1,3 @@
+vllm_env: venv=/home/ubuntu/vllm-env cuda_home=/usr/local/cuda ninja=/home/ubuntu/vllm-env/bin/ninja nvcc=/usr/local/cuda/bin/nvcc
+ami_initrate_1: ready after 330.27934395600005 s, first token after 330.33276733499997 s
+done 23:14:18

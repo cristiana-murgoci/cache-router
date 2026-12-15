@@ -93,9 +93,13 @@ class BootTiming:
             put("launched", launched)
             for name, s in v.markers.items():
                 put(f"vllm:{name}", launched + s)
+        # Two observers poll /health: coldstart.measure and the watcher (which then adds
+        # the replica). The server was healthy from the first time either saw it, so
+        # "added" can never come before "healthy".
         healthy = self.healthy_epoch
         if v is not None and launched is not None and v.ready_s is not None:
-            healthy = launched + v.ready_s  # measure polls faster than the watcher
+            seen = launched + v.ready_s
+            healthy = seen if healthy is None else min(healthy, seen)
         put("healthy", healthy)
         put("added", self.added_epoch)
         if v is not None and launched is not None and v.first_token_s is not None:
@@ -138,18 +142,22 @@ def healthy(base: str, timeout_s: float = 2.0) -> bool:
 
 async def wait_state(cloud: Cloud, instance_id: str, want: str, *, timeout_s: float,
                      poll_s: float = 1.0, observe: Callable[[Instance], None] | None = None,
-                     ok_on_the_way: Sequence[str] = ()) -> Instance:
+                     ok_on_the_way: Sequence[str] = (), grace_s: float = 0.0,
+                     ok_in_grace: Sequence[str] = ()) -> Instance:
     """Poll until EC2 reports `want`. Raises CloudError on timeout or on a state that
-    is neither `want` nor in `ok_on_the_way`."""
+    is neither `want` nor in `ok_on_the_way` (nor, during the first `grace_s` seconds,
+    in `ok_in_grace`)."""
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout_s
+    began = loop.time()
+    deadline = began + timeout_s
     while True:
         inst = await asyncio.to_thread(cloud.state, instance_id)
         if observe is not None:
             observe(inst)
         if inst.state == want:
             return inst
-        if inst.state not in ok_on_the_way:
+        in_grace = inst.state in ok_in_grace and loop.time() - began < grace_s
+        if inst.state not in ok_on_the_way and not in_grace:
             raise CloudError(f"{instance_id} is {inst.state}, waiting for {want}")
         if loop.time() >= deadline:
             raise CloudError(f"{instance_id} still {inst.state} after {timeout_s:.0f} s")
@@ -159,7 +167,7 @@ async def wait_state(cloud: Cloud, instance_id: str, want: str, *, timeout_s: fl
 async def time_boot(cloud: Cloud, host: Host, instance_id: str, *, model: str = MODEL,
                     decided_epoch: float | None = None, poll_s: float = 1.0,
                     start_retry_s: float = 30.0, start_tries: int = 40,
-                    running_timeout_s: float = 600.0, ssh_timeout_s: float = 600.0,
+                    start_grace_s: float = 20.0, running_timeout_s: float = 600.0, ssh_timeout_s: float = 600.0,
                     vllm_timeout_s: float = 1800.0,
                     observe: Callable[[Instance], None] | None = None,
                     note: Note | None = None, on_healthy: OnHealthy | None = None,
@@ -179,32 +187,57 @@ async def time_boot(cloud: Cloud, host: Host, instance_id: str, *, model: str = 
         if note is not None:
             note(what, details)
 
-    # 1. Start, trying again while AWS has no capacity.
+    # 1-2. Start, trying again while AWS has no capacity, until EC2 says running (and
+    # the machine has its addresses). AWS can accept a start and then put the machine
+    # back to stopped when it finds no capacity: that counts as one more failed try.
     while True:
-        t.start_tries += 1
-        if t.start_call_epoch is None:
-            t.start_call_epoch = time.time()
+        while True:
+            t.start_tries += 1
+            if t.start_call_epoch is None:
+                t.start_call_epoch = time.time()
+            try:
+                await asyncio.to_thread(cloud.start, instance_id)
+                break
+            except AuthError:
+                raise
+            except CapacityError as e:
+                mark("no_capacity", tries=t.start_tries, message=str(e)[:300])
+                if t.start_tries >= start_tries:
+                    t.error = f"no capacity after {t.start_tries} tries"
+                    return t, None
+                await asyncio.sleep(start_retry_s)
+            except CloudError as e:
+                t.error = f"start failed: {e}"
+                return t, None
+        t.start_ok_epoch = time.time()
+        mark("start_ok", tries=t.start_tries)
         try:
-            await asyncio.to_thread(cloud.start, instance_id)
+            # EC2's reads can lag its writes: just after an accepted start, a read can
+            # still say "stopped" while the machine is already pending. So "stopped"
+            # counts as on the way for start_grace_s; only after that is it a start
+            # that AWS undid.
+            inst = await wait_state(cloud, instance_id, "running", timeout_s=running_timeout_s,
+                                    poll_s=poll_s, observe=observe, ok_on_the_way=("pending",),
+                                    grace_s=start_grace_s, ok_in_grace=("stopped",))
             break
         except AuthError:
             raise
-        except CapacityError as e:
-            mark("no_capacity", tries=t.start_tries, message=str(e)[:300])
-            if t.start_tries >= start_tries:
-                t.error = f"no capacity after {t.start_tries} tries"
-                return t, None
-            await asyncio.sleep(start_retry_s)
         except CloudError as e:
-            t.error = f"start failed: {e}"
-            return t, None
-    t.start_ok_epoch = time.time()
-    mark("start_ok", tries=t.start_tries)
-
-    # 2. EC2 says running (and the machine has its addresses).
+            try:
+                now = await asyncio.to_thread(cloud.state, instance_id)
+            except AuthError:
+                raise
+            except CloudError:
+                now = None
+            if now is None or now.state != "stopped" or t.start_tries >= start_tries:
+                t.error = str(e)
+                return t, None
+            if observe is not None:
+                observe(now)
+            mark("no_capacity", tries=t.start_tries,
+                 message="the start was accepted, then the machine went back to stopped")
+            await asyncio.sleep(start_retry_s)
     try:
-        inst = await wait_state(cloud, instance_id, "running", timeout_s=running_timeout_s,
-                                poll_s=poll_s, observe=observe, ok_on_the_way=("pending",))
         t.running_epoch = time.time()
         for _ in range(10):
             if inst.public_ip or not inst.private_ip:

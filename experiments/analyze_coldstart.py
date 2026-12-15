@@ -64,7 +64,7 @@ GROUPS: list[tuple[str, list[int], str]] = [
     ("Finish", [6], "#008a17"),
 ]
 # condition -> (label, group heading)
-COLD, WARM = "Newly booted machine: every file is read from disk", "Files already in memory"
+COLD, WARM = "Page cache emptied: every file is read from disk", "Files already in memory"
 CONDITIONS: dict[str, tuple[str, str]] = {
     "stock_cold": ("Stock vLLM", COLD),
     "shipped_cold": ("Shipped compile caches", COLD),
@@ -159,7 +159,7 @@ def summary(runs: list[Run]) -> str:
         if c not in CONDITIONS:
             return c
         text, group = CONDITIONS[c]
-        return f"{text} ({'newly booted' if group == COLD else 'in memory'})"
+        return f"{text} ({'page cache emptied' if group == COLD else 'in memory'})"
 
     totals = []
     for c in order:
