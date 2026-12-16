@@ -1160,8 +1160,9 @@ work. All results are for vLLM~0.34; the size of each stage changes with the
 engine version. Text-only start-up applies only when no request carries an
 image.
 
-\paragraph{Workloads.} The routing and scale-out workloads are synthetic; the
-autoscaling runs use real arrival times but synthetic request contents.
+\paragraph{Workloads.} The requests in the routing and scale-out runs come from
+a load generator, not from real users; the autoscaling runs use real arrival
+times with generated request contents.
 
 \paragraph{Correctness and repeatability.} Shipped caches, also on other GPUs,
 were checked by successful requests; outputs were not compared token by token.

@@ -163,6 +163,42 @@ def scaleout() -> Path:
     return save(fig, "scaleout.pdf")
 
 
+def scaleout_compact() -> Path:
+    """The same runs as scaleout(), compact enough for the 6-page report: three short
+    panels, one line of text each, one shared y label."""
+    demos = demo.load(demo.RUNS)
+    shown = [r for c in ("stock", "shipped", "best") if (r := demo.representative(demos, c))]
+    if not shown:
+        raise SystemExit(f"no scale-out runs in {demo.RUNS}")
+    fig, axes = plt.subplots(len(shown), 1, figsize=(COLUMN, 0.52 * len(shown) + 0.40),
+                             sharex=True, sharey=True, squeeze=False)
+    top = max(y for d in shown for _, y in d.points) * 1.6
+    low = min(y for d in shown for _, y in d.points) * 0.8
+    for ax, d in zip(axes[:, 0], shown):
+        ax.scatter([x for x, _ in d.points], [y for _, y in d.points], s=0.8, color=BLUE,
+                   alpha=0.6, linewidths=0, zorder=3, rasterized=True)
+        ax.axhline(demo.SLO_S, color=INK, linewidth=0.5, linestyle=(0, (3, 2)), zorder=2)
+        joined = demo.joined(d)
+        short = {"stock": "Stock vLLM", "shipped": "Shipped caches", "best": "Best start"}[d.cond]
+        text = short
+        if d.trigger is not None and joined is not None and d.startup is not None:
+            ax.axvspan(d.trigger, joined, color=ORANGE, alpha=0.15, zorder=1, linewidth=0)
+            text += f": replica 1 healthy {d.startup:.0f} s after the decision (shaded)"
+        ax.set_title(text, loc="left", fontsize=6.5, pad=2)
+        ax.set_yscale("log")
+        ax.set_ylim(low, top)
+        ax.set_yticks([t for t in (0.3, 1, 3, 10) if low <= t <= top])
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+        ax.yaxis.set_minor_formatter(NullFormatter())
+        ax.tick_params(labelsize=6.5)
+        ax.grid(True, color=GRID, linewidth=0.4)
+        ax.set_axisbelow(True)
+    fig.supylabel("TTFT (s), log scale", fontsize=7, x=0.02)
+    axes[-1, 0].set_xlabel("Seconds since the load started (it steps up at 60 s)", fontsize=7)
+    fig.subplots_adjust(hspace=0.42)
+    return save(fig, "scaleout_compact.pdf")
+
+
 # --- simulator validation ---------------------------------------------------------------
 
 ROW = re.compile(r"^\| `(?P<tag>[^`]+)`(?P<fit> \(fitted\))? \| (?P<setup>[^|]+) \| [^|]+ \| [^|]+ \| "
