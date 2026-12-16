@@ -356,9 +356,6 @@ def autoscale_table() -> Path:
     return path
 
 
-PIPE_GREY = "#8a8f98"
-
-
 def pipeline_stages() -> list[dict[str, str]]:
     """The path from a stopped machine to a served request, one entry per stage: its
     name, its time (cold start with the model on disk: stock -> best; the machine part from
@@ -396,66 +393,12 @@ def pipeline_stages() -> list[dict[str, str]]:
     ]
 
 
-def pipeline() -> Path:
-    """A full-width diagram of the start-up path, for a figure* in the paper: one row of
-    plain boxes (stage, then its time), prior systems in grey below each box, and what
-    this work evaluates as blue labels under those."""
-    from matplotlib.patches import FancyBboxPatch
-    stages = pipeline_stages()
-    n = len(stages)
-    height = 1.36
-    fig = plt.figure(figsize=(PAGE, height))
-    ax = fig.add_axes((0, 0, 1, 1))
-    ax.set_xlim(0, PAGE)
-    ax.set_ylim(0, height)
-    ax.axis("off")
-    labels, end, gap = 0.55, 0.40, 0.17
-    w = (PAGE - labels - end - gap * (n - 1)) / n
-    y0, h = 0.66, 0.58
-    rows = {"prior": y0 - 0.10, "ours": y0 - 0.40}
-    for k, s in enumerate(stages):
-        x = labels + k * (w + gap)
-        cx = x + w / 2
-        ax.add_patch(FancyBboxPatch((x, y0), w, h, boxstyle="round,pad=0,rounding_size=0.04",
-                                    facecolor="white", edgecolor=MUTED, linewidth=0.6))
-        ax.text(cx, y0 + h - 0.08, s["name"], ha="center", va="top", fontsize=7,
-                fontweight="bold", linespacing=1.05)
-        if s["time"]:
-            first, _, second = s["time"].partition("\n")
-            ax.text(cx, y0 + (0.17 if second else 0.08), first, ha="center", va="bottom",
-                    fontsize=7, color=INK)
-            if second:
-                ax.text(cx, y0 + 0.05, second, ha="center", va="bottom", fontsize=5,
-                        color=MUTED)
-        if s["prior"]:
-            ax.text(cx, rows["prior"], s["prior"], ha="center", va="top", fontsize=6,
-                    color=MUTED, linespacing=1.05)
-        if s["ours"]:
-            ax.text(cx, rows["ours"], s["ours"], ha="center", va="top", fontsize=6,
-                    color="white", fontweight="bold", linespacing=1.05,
-                    bbox={"boxstyle": "round,pad=0.25,rounding_size=0.25", "facecolor": BLUE,
-                          "edgecolor": "none"})
-        if k < n - 1:
-            ax.annotate("", xy=(x + w + gap - 0.02, y0 + h / 2), xytext=(x + w + 0.02, y0 + h / 2),
-                        arrowprops={"arrowstyle": "-|>", "color": MUTED, "lw": 0.6,
-                                    "shrinkA": 0, "shrinkB": 0, "mutation_scale": 6})
-    x_end = labels + n * w + (n - 1) * gap
-    ax.annotate("", xy=(x_end + 0.15, y0 + h / 2), xytext=(x_end + 0.02, y0 + h / 2),
-                arrowprops={"arrowstyle": "-|>", "color": MUTED, "lw": 0.6,
-                            "shrinkA": 0, "shrinkB": 0, "mutation_scale": 6})
-    ax.text(x_end + 0.18, y0 + h / 2, "first\ntoken", ha="left", va="center", fontsize=6.5,
-            linespacing=1.0)
-    ax.text(0.0, y0 + h / 2, "seconds:\nstock \u2192 best", ha="left", va="center",
-            fontsize=6, color=MUTED, linespacing=1.05)
-    ax.text(0.0, rows["prior"], "prior work", ha="left", va="top", fontsize=6, color=MUTED)
-    ax.text(0.0, rows["ours"] + 0.01, "this work", ha="left", va="top", fontsize=6, color=BLUE,
-            fontweight="bold")
-    return save(fig, "pipeline.pdf")
-
-
 def main() -> None:
     style()
-    for make in (coldstart, scaleout, validation, tradeoff, autoscale_table):
+    from experiments.architecture_figure import draw as architecture  # it imports this module
+
+    for make in (coldstart, scaleout, scaleout_compact, architecture, validation, tradeoff,
+                 autoscale_table):
         print(make().relative_to(ROOT))
 
 

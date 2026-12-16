@@ -30,6 +30,7 @@ Cristiana Andreea Murgoci, CS 2430 (Advanced Computer Networks), Harvard, Fall 2
 | `router/` | a prefix-aware HTTP router of this project and a mock vLLM backend (tested against the mock only; the GPU runs use llm-d's router) |
 | `sim/` | the simulator of the earlier project phases (no result uses it; its autoscaling rules are reused by the real controller) |
 | `tests/` | `pytest` tests, including property-based tests with `hypothesis` |
+| `demo/` | a short demo with no GPU and no AWS: stored GPU results, plus the timer and the autoscaler on fake machines |
 
 Main scripts:
 
@@ -67,13 +68,21 @@ Python 3.11 or newer, from the repository root:
 python3 -m venv .venv && . .venv/bin/activate
 pip install aiohttp pytest hypothesis mypy matplotlib
 pytest
-mypy --strict experiments tests
+mypy --strict experiments tests demo
 ```
 
 The autoscaler can be tried on fake machines and mock vLLM replicas:
 
 ```bash
 python3 -m experiments.controller --dry-run --log /tmp/dry.jsonl
+```
+
+A walk through the project in about a minute of running time: stored results from the GPU
+runs, the boot timer and the autoscaler on fake machines, and a check that every stored
+summary is rebuilt unchanged from the raw run files. It changes nothing in the repository.
+
+```bash
+./demo/offline_demo.sh          # Enter between steps; --all runs them without pausing
 ```
 
 ## Re-making the tables and figures from the results

@@ -37,7 +37,6 @@
 \newcommand{\s}{\,s\xspace}
 \newcommand{\ms}{\,ms\xspace}
 \newcommand{\finding}[1]{\smallskip\noindent\textbf{#1}\xspace}
-\newcommand{\takeaway}{\smallskip\noindent\emph{Takeaway.}\xspace}
 
 \icmltitlerunning{Hot Kernels, Cold Disks: Starting LLM Replicas Fast Enough for Autoscaling}
 
@@ -88,14 +87,20 @@ below two always-on replicas.
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=\textwidth]{figures/pipeline.pdf}
-  \caption{The path from a stopped machine to a served request. Seconds per stage:
-  cold start with the model on disk, stock $\rightarrow$ best (\cref{tab:stages}); EC2
-  start and boot from full boots of a stopped machine (\cref{sec:machines}). Grey:
-  systems that target the stage; blue: what this work evaluates there.}
-  \label{fig:pipeline}
+  \includegraphics[width=\textwidth]{figures/architecture.pdf}
+  \caption{The system and the path of a scale-out. The autoscaler polls every
+  replica's vLLM metrics (1); when requests queue up, it starts gpu1's stopped
+  machine through the EC2 API (2), launches vLLM on it over SSH (3), and once vLLM
+  answers \texttt{/health} adds it to llm-d's endpoints file (4). Orange: what this
+  work changes: (A)~ship the compile caches from a replica that already ran,
+  (B)~keep the model on the local NVMe disk and read it in the background from
+  launch, (C)~start text-only, (D)~fill a new machine's disk faster. Bottom:
+  vLLM's start, cold with the model already on disk, stock against A and~B
+  (\cref{tab:stages}); C and D are not part of the 78\s. The 17\s boot is from
+  full boots of a stopped machine (\cref{sec:machines}).}
+  \label{fig:architecture}
 \end{figure*}
-% Source: experiments/make_paper_figures.py pipeline(), from results/coldstart2 and results/boot_gpu
+% Source: experiments/architecture_figure.py, from results/coldstart2 and results/boot_gpu
 \label{sec:intro}
 
 Serving a large language model (LLM) to many users means running many copies,
@@ -147,7 +152,7 @@ Our testbed runs vLLM~0.34~\citep{kwon2023vllm} serving Qwen3.5-9B on AWS
 machines with one NVIDIA L40S each, behind the llm-d
 router~\citep{llmd2026,llmdrouter2026}. We make four contributions, each tied
 to one stage of the path from a cold machine to a served request
-(\cref{fig:pipeline}).
+(\cref{fig:architecture}).
 
 \finding{A stage-by-stage anatomy of cold start (\cref{sec:anatomy}).} With
 the model on the machine's network disk and the page cache emptied, a replica
@@ -380,8 +385,7 @@ at 132\,MB/s, its provisioned throughput of 125\,MiB/s. Even the CPU-side
 stages are slow (58\s, against 44\s on a stock restart), because Python's
 modules are also read from that disk.
 % Source: results/coldstart2/summary.md ("Reading the weight files with nothing in memory")
-
-\takeaway A stock cold start is about four fifths compilation and weight
+A stock cold start is about four fifths compilation and weight
 reading (297 of 376\s), both of which repeat work that was already done
 elsewhere.
 
@@ -407,8 +411,7 @@ With the timestamps fixed, shipped caches cut the profile run from 152 to
 caches is as fast as one that compiled its own (53.1 against 53.2\s), so the
 shipped caches are complete.
 % Source: results/coldstart2/summary.md
-
-\takeaway 74\,MB of files remove 139\s of compilation, but only if their
+74\,MB of files remove 139\s of compilation, but only if their
 timestamps satisfy the build tool; a rejected cache shows up only as a slower
 start.
 
@@ -425,8 +428,7 @@ The same overlap helps little on the network disk (209.4 instead of
 215.5\s): there the background read competes with the server's own Python imports for
 the same 132\,MB/s, and the API server's imports grow from 21 to 157\s.
 % Source: results/coldstart2/summary.md
-
-\takeaway Overlapping the weight read with initialization only helps when the
+Overlapping the weight read with initialization only helps when the
 disk has throughput to spare; with a fast local disk it hides almost all of
 the read.
 
@@ -501,8 +503,7 @@ just started, whose local NVMe disk is empty (\cref{sec:stopped}): downloading
 the 19.3\,GB of weights from Hugging Face took 101\s inside vLLM and 115\s by
 our helper (169\,MB/s) there.
 % Source: results/boot_gpu/summary.md ("Model download to the empty local NVMe")
-
-\takeaway On a current engine with the model on disk, the stages that
+On a current engine with the model on disk, the stages that
 state-restoring systems target are worth at most 21.5\s of a cold start (18\s
 of a restart), and vLLM's own saved
 plan saves less than 1\s; compilation and storage are where the minutes are.
@@ -554,8 +555,7 @@ steps take 17\s longer, 13\s of it in the API server's imports, because the
 Python environment is read from the network disk even when the weights are on
 NVMe. The API server also warms up the model's image and video processor for
 11\s, while the engine process starts, although our requests are text only.
-
-\takeaway Once compilation and weight reading are gone, a start is mostly
+Once compilation and weight reading are gone, a start is mostly
 Python: imports paid twice, in two processes that run in sequence.
 
 \subsection{Removing it}
@@ -618,8 +618,7 @@ process~\citep{kim2026cairn}) or engine components kept across models
 (Aegaeon~\citep{xiang2025aegaeon}) would remove most of the remaining 39\s. We
 did not build these; the measurements say that they, and not faster weight
 loading or state restoration, are where the next seconds are in this setting.
-
-\takeaway Text-only start-up is a one-flag fix worth 7\s of the whole start
+Text-only start-up is a one-flag fix worth 7\s of the whole start
 (about 4\s of it CPU-side) for text-only traffic; the rest of the CPU-side time
 needs a pre-initialized engine.
 
@@ -660,8 +659,7 @@ own compile caches halve its cold start (209 to 100\s, 328 to 166\s and 347 to
 initialization is 33--43\s. Qwen3-8B, which has no vision encoder, spends
 2.7\s on the API server's configuration step, against 12.6--12.8\s for the two
 larger Qwen3.5 models.
-
-\takeaway Compilation is the largest stage of a stock cold start for all four
+Compilation is the largest stage of a stock cold start for all four
 models, and its cache removes it for each.
 
 % ============================================================================
@@ -762,8 +760,7 @@ three times, within one day; we did not test it over more boots or a longer
 period.
 % Source: results/boot_gpu/summary.md (stock_ebsfast, best_ebsfast; side experiment);
 % disk settings in results/boot_gpu/fastdisk_volume.json
-
-\takeaway On a stopped machine, compile caches matter as much as on a running
+On a stopped machine, compile caches matter as much as on a running
 one; what decides the rest is how fast the weights reach the empty machine.
 
 \subsection{A brand-new machine from a disk image}
@@ -792,8 +789,7 @@ one, which \cref{tab:boot} does not count; in one autoscaling run
 (\cref{sec:autoscale}), EC2 accepted the start of replica~1, then undid it for
 lack of capacity, and the controller had to ask again.
 % Source: results/boot_gpu/summary.md ("Runs with retries"); results/autoscale_1h/summary.md (Notes)
-
-\takeaway A brand-new machine from an image is not a fast way to add a
+A brand-new machine from an image is not a fast way to add a
 replica unless its disk is filled at once; with FSR it is as fast as a
 stopped machine, so the compile caches can simply be baked into the image.
 
@@ -844,8 +840,7 @@ over. On the A10G, Triton rebuilt 1,326 files and set-up took as long as
 without caches (216 against 214\s). Both servers answered requests: a cache for
 another architecture is rebuilt, not wrongly used. The failed first attempt on
 the A10G had also rebuilt the Triton cache (982 files) before it stopped.
-
-\takeaway Compile caches can be shipped to any GPU of the same architecture; a
+Compile caches can be shipped to any GPU of the same architecture; a
 fleet with several architectures needs one cache per architecture.
 
 % ============================================================================
@@ -898,8 +893,7 @@ blocks are cached, and in this hybrid model a prefix is reused only from a
 saved linear-attention state, which on an idle replica is first reused by an
 application's third request (\cref{sec:background}). Adding a replica, by
 contrast, turns an overloaded replica into two that answer within a second.
-
-\takeaway For this workload, how many replicas are running, and therefore how
+For this workload, how many replicas are running, and therefore how
 fast a new one starts, matters more than which replica gets each request.
 
 \subsection{Scaling out from one replica to two}
@@ -976,8 +970,7 @@ only 13\s over shipped caches here, because its weights come from the EBS disk:
 in replica~1's own log, loading them takes 131--133\s, and the launch and the
 imports, slowed by the read-ahead of the Python files, take 45--47\s.
 % Source: results/scaleout_real/summary.md ("Where replica 1's start-up time went: stages of its vLLM log")
-
-\takeaway In a scale-out, users feel the time until the new replica joins,
+In a scale-out, users feel the time until the new replica joins,
 because almost all slow requests are sent in it: the 160\s that shipped caches
 save cut the share of slow requests by about a third.
 
@@ -1083,8 +1076,7 @@ running replica~1 for the first 20 minutes, not from scaling in: no run removed
 a replica, and after the last arrival the controller ran only 300\s more, the
 quiet time the rules wait for before they remove one.
 % Source: results/autoscale_1h/summary.md ("When the late requests arrived", "Notes")
-
-\takeaway With a reactive rule, a faster start cuts the late requests by about
+With a reactive rule, a faster start cuts the late requests by about
 40\% (4.8\% to 2.7\%) at no extra cost; what is left depends on when the rule
 fires, not on how fast the replica starts.
 

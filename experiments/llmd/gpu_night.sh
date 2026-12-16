@@ -65,7 +65,9 @@
 #                  at a time from the saved image, disk filled at 300 MiB/s: the timed
 #                  start after the launch, then the cold-start breakdown (native, then
 #                  rest SIZE_ROUNDS, default 3) once the disk is filled. Results in
-#                  results/size/TYPE/; each machine is terminated after its run. Every
+#                  results/size/TYPE/ (an unfinished earlier run is moved to
+#                  results/size_failed/); each machine is terminated after its run, or
+#                  after SIZE_BUDGET_MIN minutes (default 240) at the latest. Every
 #                  other machine is stopped first (a g6e.4xlarge needs the whole GPU
 #                  quota), so run it last.
 #    ami, pool_setup and size need neither gpu0 nor gpu1 once the image exists: a
@@ -125,20 +127,86 @@ LAUNCHED=""; FSR_SNAP=""  # test machines launched from an image, and a snapshot
 POOL=$STATE/pool.txt; POOL_N=1
 POOL_TOUCHED=""  # pool machines besides gpu1 that this session may have started: stopped on exit
 CTL_PID=""  # the controller while it runs
+PREP_PIDS=""  # pool machines being prepared in the background (fleet and scale runs)
 SUBNET=subnet-0cd44cad4fdc790c9; KEYNAME=cs2430-sim
 CR=cr-04b9199668c20a4c4  # gpu1's capacity reservation: one g6e.xlarge in us-east-1b, until 15 Dec 23:00 UTC
 
 log() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$STATE/driver.log"; }
 
-cleanup() {
-  local left_ids cidr out keep="" id ip up=""
-  # A controller still running could start machines again: stop it first. On SIGTERM it
-  # stops the machines it started and watches them stop (up to 5 minutes).
-  if [ -n "$CTL_PID" ] && kill -0 "$CTL_PID" 2> /dev/null; then
-    log "stopping the controller (pid $CTL_PID)"; kill "$CTL_PID" 2> /dev/null
-    for _ in $(seq 1 72); do kill -0 "$CTL_PID" 2> /dev/null || break; sleep 5; done
+end_tree() {  # end_tree PID: end a background job and everything it runs (an aws or ssh call, a $(...)).
+  local c       # Each process is paused before its children are listed, so it cannot start a new one.
+  kill -STOP "$1" 2> /dev/null || return 0
+  for c in $(pgrep -P "$1"); do end_tree "$c"; done
+  kill -TERM "$1" 2> /dev/null; kill -CONT "$1" 2> /dev/null
+}
+
+stop_controller() {  # stop_controller PID: SIGTERM, then wait until it has stopped its machines
+  local n           # (up to 7 minutes), else kill -9
+  kill "$1" 2> /dev/null
+  # On SIGTERM it stops the machines it started, writes the endpoints file (up to 90 s) and
+  # watches the machines stop (up to 5 minutes).
+  for n in $(seq 1 84); do kill -0 "$1" 2> /dev/null || break; sleep 5; done
+  if kill -0 "$1" 2> /dev/null; then
+    log "the controller (pid $1) was still running 7 minutes after SIGTERM; killed it (kill -9)"
+    kill -9 "$1" 2> /dev/null
   fi
-  if [ -n "${POOL_TOUCHED// /}" ]; then
+  wait "$1" 2> /dev/null
+  return 0
+}
+
+stop_each() {  # stop_each ID...: stop each machine with its own call; 1 if AWS refused (sign-in),
+  local id o left n  # or if one is still pending or running 15 minutes later
+  # One call for all of them fails as a whole if one cannot be stopped. A machine whose start was
+  # just accepted is 'pending' and cannot be stopped yet, and a start still in flight can undo a
+  # stop (as experiments/controller.py's _stop_machine finds): any machine still pending or
+  # running 10 s later is stopped again, for up to 15 minutes (as long as the controller tries).
+  for id in "$@"; do
+    o=$(aws ec2 stop-instances --region $R --instance-ids "$id" 2>&1 > /dev/null) \
+      || [ "$(classify "$o")" != auth ] || return 1
+  done
+  left="$*"
+  for n in $(seq 1 90); do
+    sleep 10
+    set -- $left; left=""
+    for id; do
+      case "$(ec2_state "$id")" in
+        stopping | stopped | shutting-down | terminated) ;;
+        *) aws ec2 stop-instances --region $R --instance-ids "$id" > /dev/null 2>&1; left="$left $id" ;;
+      esac
+    done
+    [ -n "$left" ] || return 0
+  done
+  log "MAY STILL BE RUNNING after 15 minutes of stop requests:$left. Stop them by hand in the EC2 console."
+  return 1
+}
+
+cleanup() {
+  trap '' INT TERM HUP  # a second Ctrl-C must not cut the clean-up short
+  local left_ids cidr out keep="" id ip up="" ids p
+  # From here on allow_my_ip and ensure_pool do nothing: a job still running in the background
+  # must not open SSH again after the rule is removed below, or start a machine.
+  touch "$STATE/closing"
+  log "cleaning up (a second Ctrl-C is ignored)"
+  # Pool machines still being prepared in the background: end those jobs first, with the
+  # aws or ssh call each is waiting on.
+  if [ -n "${PREP_PIDS// /}" ]; then
+    log "ending the pool preparations still running"
+    for p in $PREP_PIDS; do
+      # A finished job's pid can be reused by another program: end only our own children.
+      [ "$(ps -o ppid= -p "$p" 2> /dev/null | tr -d ' ')" = "$$" ] && end_tree "$p"
+    done
+    for p in $PREP_PIDS; do wait "$p" 2> /dev/null; done
+    PREP_PIDS=""
+  fi
+  # A controller still running could start machines again: stop it next. On SIGTERM it
+  # stops the machines it started and watches them stop.
+  if [ -n "$CTL_PID" ] && kill -0 "$CTL_PID" 2> /dev/null; then
+    log "stopping the controller (pid $CTL_PID)"; stop_controller "$CTL_PID"
+  fi
+  CTL_PID=""
+  # Every machine this session may have started: the pool machines, gpu0 and gpu1.
+  ids="$POOL_TOUCHED $STARTED"
+  if [ -n "${ids// /}" ]; then
     for id in $POOL_TOUCHED; do
       [ "$(ec2_state "$id")" = running ] || continue
       ip=$(address "$id" PublicIpAddress); [[ $ip =~ ^[0-9.]+$ ]] || continue
@@ -146,10 +214,12 @@ cleanup() {
       # a scale-out run's boot-time power-off must not outlive this session
       $SSH ubuntu@$ip 'sudo rm -f /etc/cron.d/cs2430-poweroff' > /dev/null 2>&1
     done
-    log "stopping pool machines$POOL_TOUCHED"
-    if ! aws ec2 stop-instances --region $R --instance-ids $POOL_TOUCHED > /dev/null 2>&1; then
-      log "AWS refused the stop; powering the running pool machines off over SSH instead"
-      for ip in $up; do $SSH ubuntu@$ip 'sudo shutdown -h now' 2> /dev/null; done
+    # the scale-out runs' boot-time power-off on gpu1 must not outlive this session either
+    [ -n "$STARTED" ] && [ -n "$IP1" ] && $SSH ubuntu@$IP1 'sudo rm -f /etc/cron.d/cs2430-poweroff' > /dev/null 2>&1
+    log "stopping$ids"
+    if ! stop_each $ids; then
+      log "AWS refused or did not finish the stop; powering the running machines off over SSH as well"
+      for ip in $up $IP0 $IP1; do $SSH ubuntu@$ip 'sudo shutdown -h now' 2> /dev/null; done
     fi
   fi
   if [ -n "${LAUNCHED// /}" ]; then
@@ -173,15 +243,6 @@ cleanup() {
   fi
   if [ -n "${RAISED_AT:-}" ]; then
     log "REMINDER: gpu1's disk is at ${FAST_MBPS:-750} MiB/s; set it back to 125 after $(date -r $((RAISED_AT + 6 * 3600)) +'%a %H:%M') (AWS allows the next change 6 hours after the last)"
-  fi
-  if [ -n "$STARTED" ]; then
-    # the scale-out runs' boot-time power-off on gpu1 must not outlive this session
-    [ -n "$IP1" ] && $SSH ubuntu@$IP1 'sudo rm -f /etc/cron.d/cs2430-poweroff' > /dev/null 2>&1
-    log "stopping $STARTED"
-    if ! aws ec2 stop-instances --region $R --instance-ids $STARTED > /dev/null 2>&1; then
-      log "AWS refused the stop; powering the machines off over SSH instead"
-      for ip in $IP0 $IP1; do $SSH ubuntu@$ip 'sudo shutdown -h now' 2> /dev/null; done
-    fi
   fi
   # The SSH rule is removed even when gpu0 and gpu1 were never started (an ami-only session).
   if [ -s "$STATE/added_ips.txt" ]; then
@@ -210,8 +271,10 @@ take_lock() {  # one session at a time: a second one would terminate the first o
 # Before the trap, so that a refused second session exits without running cleanup.
 take_lock || exit 10
 LOCKED=1
+rm -f "$STATE/closing"  # left by the last session's cleanup (see cleanup)
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+trap 'exit 129' HUP  # a closed terminal: clean up as for Ctrl-C
 
 start_one() {
   aws ec2 start-instances --region $R --instance-ids "$1" \
@@ -221,7 +284,13 @@ classify() {
   case "$1" in
     pending | running) echo ok ;;
     *InsufficientInstanceCapacity*) echo nocap ;;
+    # before the sign-in patterns: AWS can call a reservation that has ended "expired"
+    *CapacityReservation* | *ReservationCapacityExceeded* | *"Capacity Reservation"* | *"capacity reservation"* | *"Reservation cr-"*) echo reservation ;;
     *expired* | *reauthenticate* | *ExpiredToken* | *AuthFailure* | *"locate credentials"*) echo auth ;;
+    # the network or AWS itself, for a moment: worth another try
+    *RequestLimitExceeded* | *InternalError* | *Unavailable* | *"Could not connect"* | *"timed out"* | *"Read timeout"* | *"Connect timeout"*) echo net ;;
+    # a wifi drop halfway through a call, as the AWS CLI words it
+    *"Connection was closed"* | *"Connection reset"* | *"SSL validation failed"* | *EndpointConnection*) echo net ;;
     *) echo other ;;
   esac
 }
@@ -229,8 +298,18 @@ address() {  # address INSTANCE PublicIpAddress|PrivateIpAddress
   aws ec2 describe-instances --region $R --instance-ids "$1" \
     --query "Reservations[0].Instances[0].$2" --output text
 }
+ec2_state() {
+  aws ec2 describe-instances --region $R --instance-ids "$1" \
+    --query 'Reservations[0].Instances[0].State.Name' --output text 2> /dev/null
+}
+poweroff_left() {  # minutes left before the session's power-off deadline (MAX_MIN after DRIVER_T0), at least 20
+  local left=$(( MAX_MIN - ($(date +%s) - DRIVER_T0) / 60 ))
+  [ $left -lt 20 ] && left=20
+  echo $left
+}
 
 allow_my_ip() {
+  [ -e "$STATE/closing" ] && return 1  # the session is ending: its SSH rule is being removed
   [ "${ALLOW_IP:-0}" = 1 ] || return 0
   local out
   out=$("$HERE/allow_my_ip.sh") && [ -n "$out" ] && log "$out"
@@ -288,6 +367,27 @@ push() {  # push IP REMOTE_DIR FILE...: copy files, retrying; 0 only if every fi
     [ "$want" = "$got" ] || { log "copy to $ip failed: $dir/$(basename "$f")"; return 1; }
   done
 }
+replica_files() {  # replica_files IP: the files every replica machine runs (the start, pool_setup and
+                   # each scale or fleet run copy the same list, so every machine runs the same versions)
+  push "$1" . "$REPO"/experiments/coldstart.py "$REPO"/experiments/coldstart_breakdown.sh \
+    "$REPO"/experiments/llmd/start_vllm.sh "$REPO"/experiments/vllm_env.sh \
+    "$REPO"/experiments/llmd/start_stock.sh "$REPO"/experiments/llmd/start_best.sh \
+    "$REPO"/experiments/traces.py || return 1
+  $SSH ubuntu@$1 'chmod +x coldstart_breakdown.sh start_*.sh llmd/*.sh 2>/dev/null; true'
+}
+reservation_state() {  # reservation_state CR: active, expired, cancelled..., "gone" if AWS no longer
+  local o n             # knows it, empty if AWS did not answer three times
+  for n in 1 2 3; do
+    o=$(aws ec2 describe-capacity-reservations --region $R --capacity-reservation-ids "$1" \
+      --query 'CapacityReservations[0].State' --output text 2>&1)
+    case "$o" in
+      *NotFound*) echo gone; return 0 ;;
+      [a-z]*) [[ $o =~ ^[a-z-]+$ ]] && { echo "$o"; return 0; } ;;
+    esac
+    [ $n -lt 3 ] && sleep 10
+  done
+  echo ""
+}
 
 # ---------------------------------------------------------------- start
 rm -f "$STATE"/up "$STATE"/*.done "$STATE"/*.failed "$KNOWN_HOSTS"
@@ -298,15 +398,39 @@ if ami_only_start; then
   allow_my_ip
   touch "$STATE/up"
 else  # the normal start, not indented
+# A machine set to a capacity reservation that has ended cannot start at all, and every try
+# below would start gpu0 for 10 minutes for nothing: check gpu1's setting before starting anything.
+cr=$(aws ec2 describe-instances --region $R --instance-ids $G1 \
+  --query 'Reservations[0].Instances[0].CapacityReservationSpecification.CapacityReservationTarget.CapacityReservationId' \
+  --output text 2> /dev/null)
+if [[ $cr == cr-* ]]; then
+  st=$(reservation_state "$cr")
+  case "$st" in
+    active) ;;
+    "") log "could not read the state of gpu1's reserved slot $cr (AWS sign-in or network?); stopping"; exit 9 ;;
+    *) log "gpu1 still points at reserved slot $cr, which has ended ('$st'): set gpu1's capacity reservation to Open in the EC2 console (Actions, Instance settings, Modify Capacity Reservation settings); nothing started"
+       exit 12 ;;
+  esac
+fi
+for id in $G0 $G1; do  # one still stopping (a session that just ended) cannot be started yet
+  [ "$(ec2_state $id)" = stopping ] && aws ec2 wait instance-stopped --region $R --instance-ids $id 2> /dev/null
+done
 log "waiting for capacity (phases: $PHASES)"
 while :; do
   o=$(start_one $G0); c=$(classify "$o")
   if [ "$c" = ok ]; then
-    STARTED="$G0"; got=0; t_end=$(( $(date +%s) + 600 ))
+    STARTED="$G0"; got=0; t_end=$(( $(date +%s) + 600 )); last=""
     while [ "$(date +%s)" -lt "$t_end" ]; do
       o=$(start_one $G1); c=$(classify "$o")
       [ "$c" = ok ] && { got=1; break; }
       [ "$c" = auth ] && { log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4; }
+      [ "$o" = "$last" ] || log "start gpu1: ${o:0:200}"  # each new answer once
+      last=$o
+      case $c in
+        nocap | net) ;;
+        reservation) log "gpu1 cannot start in its reserved slot: set its capacity reservation to Open in the EC2 console; stopping"; exit 12 ;;
+        *) log "gpu1 cannot start, and waiting will not change that; stopping"; exit 12 ;;
+      esac
       sleep 30
     done
     if [ $got = 1 ]; then STARTED="$G0 $G1"; break; fi
@@ -315,7 +439,10 @@ while :; do
     aws ec2 wait instance-stopped --region $R --instance-ids $G0; STARTED=""
   elif [ "$c" = auth ]; then
     log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4
-  elif [ "$c" = other ]; then
+  elif [ "$c" = reservation ]; then
+    log "start gpu0: ${o:0:200}"
+    log "gpu0 cannot start in its reserved slot: set its capacity reservation to Open in the EC2 console; stopping"; exit 12
+  elif [ "$c" != nocap ]; then
     log "start gpu0: ${o:0:200}"
   fi
   [ "$(date +%s)" -gt "$CAP_DEADLINE" ] && { log "NO CAPACITY before the deadline"; exit 3; }
@@ -349,13 +476,7 @@ else
 fi
 push $IP0 llmd "$REPO"/experiments/llmd/*.yaml "$REPO"/experiments/llmd/*.sh || exit 7
 push $IP0 . "$REPO"/experiments/loadgen.py || exit 7
-for ip in $IP0 $IP1; do
-  push $ip . "$REPO"/experiments/coldstart.py "$REPO"/experiments/coldstart_breakdown.sh \
-    "$REPO"/experiments/llmd/start_vllm.sh "$REPO"/experiments/vllm_env.sh \
-    "$REPO"/experiments/llmd/start_stock.sh "$REPO"/experiments/llmd/start_best.sh \
-    "$REPO"/experiments/traces.py || exit 7
-  $SSH ubuntu@$ip 'chmod +x coldstart_breakdown.sh start_*.sh llmd/*.sh 2>/dev/null; true'
-done
+for ip in $IP0 $IP1; do replica_files $ip || exit 7; done
 # Ask vLLM to report per-request cached-token counts, if this version has the flag.
 if $SSH ubuntu@$IP0 '(~/vllm-env/bin/vllm serve --help=all; ~/vllm-env/bin/vllm serve --help) 2>&1 | grep -q -- --enable-prompt-tokens-details'; then
   VLLM_EXTRA="--enable-prompt-tokens-details"
@@ -476,24 +597,61 @@ pool_touch() {  # pool_touch ID: remember a pool machine this session may start 
 }
 
 ensure_pool() {  # ensure_pool N: make sure pool machine N (1 = gpu1) is running and reachable; refresh IPN
-  local g=G$1 ip=IP$1 left
+  local g=G$1 ip=IP$1 st o c tries=0 t_ok t_end last=""
+  [ -e "$STATE/closing" ] && return 1  # the session is ending: start nothing more
   pool_touch "${!g}"
-  if [ "$(ec2_state ${!g})" != running ]; then
-    aws ec2 wait instance-stopped --region $R --instance-ids ${!g} 2> /dev/null
-    start_one ${!g} > /dev/null; aws ec2 wait instance-running --region $R --instance-ids ${!g}
-  fi
-  pool_ip $1
+  st=$(ec2_state ${!g})
+  while [ "$st" != running ]; do
+    [ -e "$STATE/closing" ] && return 1
+    case "$st" in
+      shutting-down | terminated) log "gpu$1: ${!g} is '$st'"; return 1 ;;
+      stopping) aws ec2 wait instance-stopped --region $R --instance-ids ${!g} 2> /dev/null ;;
+    esac
+    if [ "$st" != pending ]; then  # as boot_one: try again while AWS has no capacity, for 10 minutes
+      tries=$((tries + 1))
+      o=$(start_one ${!g}); c=$(classify "$o")
+      case $c in
+        ok) ;;
+        auth) log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4 ;;
+        nocap | net)
+          [ "$o" = "$last" ] || log "gpu$1: start refused: ${o:0:200}"  # each new answer once
+          last=$o
+          [ $tries -ge 20 ] && { log "gpu$1: no capacity after $tries tries"; return 1; }
+          sleep 30; st=$(ec2_state ${!g}); continue ;;
+        *) log "gpu$1: could not start ${!g}: ${o:0:200}"; return 1 ;;
+      esac
+    fi
+    # Running within 10 minutes. EC2's reads can lag its writes, so "stopped" counts as still
+    # starting for the first 20 seconds after an accepted start; after that AWS undid the start.
+    t_ok=$(date +%s); t_end=$((t_ok + 600))
+    while [ "$(date +%s)" -lt "$t_end" ]; do
+      st=$(ec2_state ${!g})
+      [ "$st" = running ] && break
+      [ "$st" = stopped ] && [ $(( $(date +%s) - t_ok )) -gt 20 ] && break
+      sleep 5
+    done
+    case "$st" in
+      running) ;;
+      stopped)
+        log "gpu$1: AWS undid the start (no capacity?)"
+        [ $tries -ge 20 ] && { log "gpu$1: no capacity after $tries tries"; return 1; }
+        sleep 30 ;;
+      *) log "gpu$1: ${!g} is '${st:-unknown}', not running, 10 minutes after the start"; return 1 ;;
+    esac
+  done
+  # never SSH to "None": EC2 can report no address for a moment after "running"
+  pool_ip $1 || { log "gpu$1: no public address for ${!g}"; return 1; }
   for _ in $(seq 1 60); do
     if $SSH ubuntu@${!ip} true 2> /dev/null; then
       # A stop clears the earlier power-off: arm it again (same deadline as at the start).
       # Always, not only when this function started the machine: a scale-out run with BOOT=1
       # starts gpu1 itself (autoscale_demo.sh) and leaves it running with no power-off set.
-      left=$(( MAX_MIN - ($(date +%s) - DRIVER_T0) / 60 )); [ $left -lt 20 ] && left=20
-      $SSH ubuntu@${!ip} "sudo shutdown -h +$left" > /dev/null 2>&1
+      $SSH ubuntu@${!ip} "sudo shutdown -h +$(poweroff_left)" > /dev/null 2>&1
       return 0
     fi
     sleep 5
   done
+  log "gpu$1: no SSH to ${!ip} within 5 minutes"
   return 1
 }
 ensure_gpu1() { ensure_pool 1; }
@@ -522,12 +680,19 @@ load_pool() {  # the pool: gpu1, then the machines in pool.txt (sets POOL_N and 
 }
 
 pool_prep() {  # pool_prep N stock|shipped: pool machine N's compile caches for a run, then stopped;
-  local g=G$1 ip=IP$1 rc=0  # 2 if it cannot be reached
-  ensure_pool $1 || { log "gpu$1 (${!g}) is not reachable"; return 2; }
-  $SSH ubuntu@${!ip} "tmux kill-session -t vllm 2>/dev/null; pkill -f '[v]llm serve'; ./coldstart_breakdown.sh prep $2; sync" \
-    || { log "gpu$1: prep $2 failed"; rc=1; }
-  aws ec2 stop-instances --region $R --instance-ids ${!g} > /dev/null
-  aws ec2 wait instance-stopped --region $R --instance-ids ${!g} || { log "gpu$1 did not stop"; rc=1; }
+  local g=G$1 ip=IP$1 rc=0  # 1 if the prep failed, 2 if the machine could not be started or reached
+  if ! ensure_pool $1; then
+    [ -e "$STATE/closing" ] && return 2  # cleanup stops it
+    log "gpu$1 (${!g}) could not be started or reached"; rc=2
+  # the same files as gpu1 and the other pool machines, then the prep; a failed prep counts
+  elif ! replica_files ${!ip}; then
+    log "gpu$1: could not copy the files"; rc=1
+  elif ! $SSH ubuntu@${!ip} "tmux kill-session -t vllm 2>/dev/null; pkill -f '[v]llm serve'; ./coldstart_breakdown.sh prep $2 && sync"; then
+    log "gpu$1: prep $2 failed"; rc=1
+  fi
+  # stopped whatever happened: the controller starts it, and refuses to begin if it is running
+  stop_each ${!g}
+  aws ec2 wait instance-stopped --region $R --instance-ids ${!g} 2> /dev/null || { log "gpu$1 did not stop"; [ $rc = 0 ] && rc=1; }
   return $rc
 }
 
@@ -599,10 +764,6 @@ phase_demo() {
 
 # ------------------------------------------------ fresh: real boots of gpu1
 now() { python3 -c 'import time; print(f"{time.time():.3f}")'; }
-ec2_state() {
-  aws ec2 describe-instances --region $R --instance-ids "$1" \
-    --query 'Reservations[0].Instances[0].State.Name' --output text 2> /dev/null
-}
 root_volume() {  # root_volume INSTANCE: the id of its root disk
   aws ec2 describe-instances --region $R --instance-ids "$1" \
     --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sda1'].Ebs.VolumeId | [0]" --output text 2> /dev/null
@@ -754,8 +915,10 @@ launch_one() {  # launch_one NAME TYPE IMAGE [run-instances args]: time a brand-
   shift 3
   mkdir -p "$d"
   if [ -s "$d/$name.json" ]; then log "$name: already done"; return 0; fi
-  # minutes, with the result copied back
-  case $name in port_*) budget=120 ;; size_*) budget=${SIZE_BUDGET_MIN:-180} ;; *) budget=75 ;; esac
+  # The budget in minutes, with the result copied back. All follow from it: the machine powers
+  # itself off (and terminates) budget + 10 minutes after its boot and budget minutes after it
+  # answers SSH, and its results are collected until budget - 5 minutes after that.
+  case $name in port_*) budget=120 ;; size_*) budget=${SIZE_BUDGET_MIN:-240} ;; *) budget=75 ;; esac
   if [ -n "${UNTIL:-}" ] && [ $(( $(date +%s) + (budget + 15) * 60 )) -gt "$UNTIL" ]; then
     log "$name: skipped, it might not end before UNTIL (the end of the AWS sign-in)"; return 3
   fi
@@ -1034,7 +1197,14 @@ PY
 
 autoscale_runs() {  # autoscale_runs DIR PEAK RUNS POOL: real autoscaling runs over pool machines POOL (indices)
   local d=$1 peak=$2 runs=$3 pool=$4 hours=${SCALE_HOURS:-3} tag spec rule cond rep name args launcher prep ctl rc bad=0 i lead="" mbps f
-  local n g slow npool=0 inst="" allow="" pids p prc unreach
+  local n g slow npool=0 inst="" allow="" p prc unreach auth
+  # How long to wait for the controller's initial fleet. Its own budget for a machine is up to 10
+  # minutes for one still stopping, then 40 start tries 30 s apart while AWS has no capacity (20
+  # minutes), 10 minutes to "running", 10 minutes for SSH and 30 minutes for vLLM: 80 minutes
+  # (experiments/controller.py and boot_timer.py; only the 30 s has a flag, --start-retry). Waiting
+  # longer than that is simpler than adding flags: the controller itself then decides that the
+  # fleet did not start, and stops what it started.
+  local ready_min=90
   tag=$(basename "$d")
   for n in $pool; do
     g=G$n; npool=$((npool + 1)); inst="$inst --instance ${!g}=vllm-$n"; allow="$allow${allow:+,}${!g}"
@@ -1053,9 +1223,9 @@ autoscale_runs() {  # autoscale_runs DIR PEAK RUNS POOL: real autoscaling runs o
     # rule:cond, or rule:cond:repeat (default SCALE_REP, or 1)
     IFS=: read -r rule cond rep <<< "$spec"; name=${rule}_${cond}_${rep:-${SCALE_REP:-1}}
     if [ -f "$d/$name.done" ]; then log "$name: already done"; continue; fi
-    # SCALE_UNTIL (seconds since 1970): start no run that would end after it, for
-    # example when the AWS sign-in ends (a run takes about 80 minutes).
-    if [ -n "${SCALE_UNTIL:-}" ] && [ $(( $(date +%s) + (${hours%.*} * 60 + 20) * 60 )) -gt "$SCALE_UNTIL" ]; then
+    # SCALE_UNTIL (seconds since 1970): start no run that could end after it, for example
+    # when the AWS sign-in ends. Longest run: the same pieces as gpu0's power-off below.
+    if [ -n "${SCALE_UNTIL:-}" ] && [ $(( $(date +%s) + $(python3 -c "import math; print(math.ceil($hours * 60) + $ready_min + 60)") * 60 )) -gt "$SCALE_UNTIL" ]; then
       log "$name: skipped, it would end after SCALE_UNTIL"; bad=1; continue
     fi
     case $cond in stock) prep=stock; launcher="./start_stock.sh $VLLM_EXTRA --language-model-only" ;;
@@ -1081,30 +1251,40 @@ autoscale_runs() {  # autoscale_runs DIR PEAK RUNS POOL: real autoscaling runs o
     done
     log "$name: preparing${lead:+ (look-ahead $lead s)}"; lead=""
     # Every pool machine, in parallel: compile caches for the condition, then stopped; the
-    # controller starts them. Each is remembered first, so that cleanup stops it.
-    pids=""
-    for n in $pool; do g=G$n; pool_touch "${!g}"; pool_prep $n $prep & pids="$pids $!"; done
-    unreach=0; prc=0
-    for p in $pids; do wait $p; case $? in 0) ;; 2) unreach=1 ;; *) prc=1 ;; esac; done
-    [ $unreach = 0 ] || { log "$name: a pool machine is not reachable"; bad=1; break; }
-    [ $prc = 0 ] || { log "$name: prep failed"; bad=1; continue; }
-    # gpu0: a fresh replica 0 and the router over replica 0 only; it powers itself
-    # off if this laptop disappears for longer than the run.
-    $SSH ubuntu@$IP0 "sudo shutdown -h +$(( ${hours%.*} * 60 + 120 )) > /dev/null 2>&1; tmux kill-session -t cs 2>/dev/null; rm -f ~/scale_$name.csv ~/scale_$name.summary; docker rm -f epp envoy > /dev/null 2>&1; $(vllm_cmd) --language-model-only"
+    # controller starts them. Each is remembered first, so that cleanup stops it, and so is
+    # each job, so that cleanup can end it.
+    PREP_PIDS=""
+    for n in $pool; do g=G$n; pool_touch "${!g}"; pool_prep $n $prep & PREP_PIDS="$PREP_PIDS $!"; done
+    unreach=0; prc=0; auth=0
+    for p in $PREP_PIDS; do wait $p; case $? in 0) ;; 2) unreach=1 ;; 4) auth=1 ;; *) prc=1 ;; esac; done
+    PREP_PIDS=""
+    [ $auth = 0 ] || { log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4; }
+    # only this run is skipped: the machine may start again for the next one
+    [ $unreach = 0 ] || { log "$name: skipped, a pool machine could not be started or reached"; bad=1; continue; }
+    [ $prc = 0 ] || { log "$name: skipped, the prep failed on a pool machine"; bad=1; continue; }
+    # gpu0: a fresh replica 0 and the router over replica 0 only. It powers itself off if this
+    # laptop disappears for longer than the run can last: replica 0's start (10 minutes), the
+    # wait for the initial fleet, the run and its 5 minutes more, the controller's shutdown (7),
+    # up to 30 minutes for the load generator, and 8 to spare.
+    $SSH ubuntu@$IP0 "sudo shutdown -h +$(python3 -c "import math; print(math.ceil($hours * 60) + $ready_min + 60)") > /dev/null 2>&1; tmux kill-session -t cs 2>/dev/null; rm -f ~/scale_$name.csv ~/scale_$name.summary; docker rm -f epp envoy > /dev/null 2>&1; $(vllm_cmd) --language-model-only"
     healthy0 600 || { log "$name: replica 0 did not become healthy"; bad=1; continue; }
     $SSH ubuntu@$IP0 "cd llmd && ENDPOINTS=endpoints_one.yaml ./start_router.sh" > "$d/router_$name.log" 2>&1 \
       || { log "$name: the router did not start"; bad=1; continue; }
     rm -f "$d/$name.ready"
+    # exec: $! is then python itself, not a subshell that would die on SIGTERM and leave python
+    # running, so that the SIGTERM below (and cleanup's) reaches the controller's stop handler.
     # shellcheck disable=SC2086
-    (cd "$REPO" && python3 -m experiments.controller $args --fixed "vllm-0=$P0@$IP0" \
+    (cd "$REPO" && exec python3 -m experiments.controller $args --fixed "vllm-0=$P0@$IP0" \
         $inst --allow "$allow" --max-instances $npool --router-host "$IP0" \
         --launcher "$launcher" --known-hosts "$KNOWN_HOSTS" --key "$KEY" --region $R \
         --log "$d/$name.jsonl" --boot-dir "$d/boot_$name" --ready-file "$d/$name.ready" \
         --duration "$(python3 -c "print(int($hours * 3600 + 300))")" --quiet) > "$d/$name.controller.out" 2>&1 &
     ctl=$!; CTL_PID=$ctl
-    for i in $(seq 1 180); do [ -f "$d/$name.ready" ] && break; kill -0 $ctl 2> /dev/null || break; sleep 5; done
+    for i in $(seq 1 $((ready_min * 12))); do [ -f "$d/$name.ready" ] && break; kill -0 $ctl 2> /dev/null || break; sleep 5; done
     if [ ! -f "$d/$name.ready" ]; then
-      log "$name: the initial fleet did not start; see $name.controller.out"; kill $ctl 2> /dev/null; wait $ctl; CTL_PID=""; bad=1; continue
+      log "$name: the initial fleet did not start; see $name.controller.out"
+      # it stops what it started before the next run prepares the same machines
+      stop_controller $ctl; CTL_PID=""; bad=1; continue
     fi
     log "$name: load starts ($(wc -l < "$d/arrivals.txt" | tr -d ' ') requests over $hours h)"
     $SSH ubuntu@$IP0 "nohup ~/vllm-env/bin/python ~/loadgen.py --url http://127.0.0.1:8081 --model Qwen/Qwen3.5-9B --arrivals ~/arrivals.txt --sharing 0.5 --prompt-words 3000 --max-tokens 64 --seed 7 --out ~/scale_$name.csv > ~/scale_$name.summary 2>&1 < /dev/null &"
@@ -1124,6 +1304,12 @@ phase_scale() {  # the pool is gpu1 alone
     "${SCALE_RUNS:-threshold:stock threshold:best static2:best static1:stock predictive:stock predictive:best}" 1
 }
 
+# The fleet phase's settings. Try it first with a short smoke run:
+#   PHASES=fleet FLEET_RUNS="static4:best threshold:best" SCALE_HOURS=0.5 SCALE_DIR=autoscale_fleet_smoke \
+#     experiments/llmd/gpu_night.sh
+# static4 starts all three pool machines; threshold at a small peak may start none. The 10
+# default runs take about 32-33 hours; a session that stops can be run again, and it skips
+# every run that has its .done file.
 phase_fleet() {  # the pool is gpu1 and the machines in pool.txt
   local n g st list=""
   load_pool
@@ -1157,7 +1343,7 @@ pool_stop() {  # pool_stop ID: stop a pool machine and wait until it is stopped
 }
 
 pool_setup_one() {  # pool_setup_one N IMAGE: gpuN from the image, set up as gpu1 is, stopped, listed in pool.txt
-  local n=$1 ami=$2 name=cs2430-gpu-$1 id="" o c tries=0 ip=IP$1 envline rc priv
+  local n=$1 ami=$2 name=cs2430-gpu-$1 id="" o c tries=0 ip=IP$1 envline rc priv left
   while [ -z "$id" ]; do
     tries=$((tries + 1))
     # one left by an earlier attempt (or a launch that failed on this side) is used, not doubled
@@ -1201,13 +1387,14 @@ pool_setup_one() {  # pool_setup_one N IMAGE: gpuN from the image, set up as gpu
   pool_ip "$n"
   # the first boot reads its disk from the snapshot: SSH can take a while
   wait_ssh "${!ip}" 900 || { log "gpu$n: no SSH to $id (${!ip}) within 15 minutes"; pool_stop "$id"; return 1; }
-  ensure_pool "$n" || { log "gpu$n: $id is not reachable"; pool_stop "$id"; return 1; }  # also arms its power-off
+  ensure_pool "$n" || { log "gpu$n: $id is not reachable"; pool_stop "$id"; return 1; }
+  # ensure_pool arms the session's power-off, up to MAX_MIN minutes away; it replaces the
+  # 90 minutes of the first boot. A machine being set up gets at most 90 again, so that a
+  # laptop lost during the setup costs little.
+  left=$(poweroff_left); [ $left -gt 90 ] && left=90
+  $SSH ubuntu@${!ip} "sudo shutdown -h +$left" > /dev/null 2>&1
   # the same files the start section copies to gpu1
-  push ${!ip} . "$REPO"/experiments/coldstart.py "$REPO"/experiments/coldstart_breakdown.sh \
-    "$REPO"/experiments/llmd/start_vllm.sh "$REPO"/experiments/vllm_env.sh \
-    "$REPO"/experiments/llmd/start_stock.sh "$REPO"/experiments/llmd/start_best.sh \
-    "$REPO"/experiments/traces.py || { pool_stop "$id"; return 1; }
-  $SSH ubuntu@${!ip} 'chmod +x coldstart_breakdown.sh start_*.sh 2>/dev/null; true'
+  replica_files ${!ip} || { pool_stop "$id"; return 1; }
   # start_best.sh reads ahead the files listed in startup_files.txt; the image has gpu1's list
   if ! $SSH ubuntu@${!ip} 'test -s startup_files.txt' 2> /dev/null; then
     if [ -s "$RES/boot_gpu/startup_files.txt" ]; then
@@ -1269,9 +1456,11 @@ phase_size() {
   for t in ${SIZE_TYPES-g6e.2xlarge g6e.4xlarge}; do
     d=$RES/size/$t; name=size_${t//./_}
     if [ -f "$d/breakdown/rest.done" ]; then log "$name: already done"; continue; fi
-    if [ -n "$(ls -A "$d" 2> /dev/null)" ]; then  # an unfinished run: set aside, so that the rerun starts clean
-      mkdir -p "$RES/size/failed"; mv "$d" "$RES/size/failed/$t.$(date +%Y%m%d-%H%M%S)"
-      log "$name: an unfinished earlier run is set aside in size/failed/"
+    # An unfinished run: set aside, so that the rerun starts clean, and outside results/size,
+    # which then holds only machine types.
+    if [ -n "$(ls -A "$d" 2> /dev/null)" ]; then
+      mkdir -p "$RES/size_failed"; mv "$d" "$RES/size_failed/$t.$(date +%Y%m%d-%H%M%S)"
+      log "$name: an unfinished earlier run is set aside in size_failed/"
     fi
     # After the timed start: the same breakdown as on g6e.xlarge (coldstart2), stock and its
     # restart (native), then shipped caches and the model on local NVMe read ahead (rest).

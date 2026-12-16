@@ -514,6 +514,7 @@ COLDSTART2 = ROOT / "results" / "coldstart2"
 BASE_TYPE = "g6e.xlarge"  # every other start in the report ran on this type
 # vCPUs of each instance type, as AWS lists them.
 VCPUS: dict[str, int] = {"g6e.xlarge": 4, "g6e.2xlarge": 8, "g6e.4xlarge": 16}
+INSTANCE_TYPE = re.compile(r"^[a-z][a-z0-9-]*\.[a-z0-9]+$")
 # The CPU side of a start, cut as in the report's CPU-side table: the first three
 # stages of STAGES, with the engine process's own imports ending where it logs
 # its configuration. (step, log line that ends it)
@@ -567,6 +568,10 @@ def load_size_starts(itype: str, files: Iterable[Path]) -> list[SizeStart]:
     for path in files:
         if path.name.count(".") > 1:  # NAME.prefetch.json and other helpers
             continue
+        if path.stem.startswith("size_"):
+            # The timed launch itself (size_g6e_Nxlarge.json): measured while the disk was
+            # still being filled, so not comparable with the breakdown's starts.
+            continue
         d = json.loads(path.read_text())
         if not isinstance(d, dict) or d.get("ready_s") is None or "log" not in d:
             continue
@@ -585,7 +590,10 @@ def load_size(size_folder: Path = SIZE,
     files = [p for folder in baseline for p in sorted(folder.glob("gpu*/breakdown*/*.json"))]
     by = {BASE_TYPE: load_size_starts(BASE_TYPE, files)}
     if size_folder.is_dir():
-        for d in sorted(p for p in size_folder.iterdir() if p.is_dir()):
+        # Only folders named like an instance type: an unfinished run set aside under
+        # failed/ is not a machine type.
+        for d in sorted(p for p in size_folder.iterdir()
+                        if p.is_dir() and INSTANCE_TYPE.match(p.name)):
             by.setdefault(d.name, []).extend(load_size_starts(d.name, sorted(d.rglob("*.json"))))
     return by
 

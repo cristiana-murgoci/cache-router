@@ -46,6 +46,7 @@ def write_run(folder: Path, name: str, *, scale_out: bool, refusals: int = 0,
            {"t": T0 + 600 if scale_out else T0 + 300.2, "event": "end"},
            {"t": T0 + 600, "event": "summary", "gpu_hours_window": recorded}]
     (folder / f"{name}.jsonl").write_text("".join(json.dumps(e) + "\n" for e in ev))
+    (folder / f"{name}.done").write_text("")
     with (folder / f"scale_{name}.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["rid", "app", "scheduled", "status", "ttft_s", "total_s", "prompt_tokens",

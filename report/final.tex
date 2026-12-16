@@ -1,7 +1,7 @@
 % CS 2430 final report (at most 6 pages, references excluded).
 % Build from this folder:  latexmk -pdf final.tex
-% Red text (\todo) marks what is filled in once the running experiments finish.
-% Every number comes from a file under results/, named in a comment next to it.
+% Every number comes from a file under results/; a "% Source:" comment after each table,
+% figure or group of paragraphs names it.
 \documentclass{article}
 
 \usepackage{microtype}
@@ -24,8 +24,7 @@
   linkbordercolor={0 0.6 0}, urlbordercolor={0 0.6 0}}
 
 \newcommand{\todo}[1]{\textcolor{red}{#1}}
-% New wording from 15 Dec, for the author to review: blue until approved, then
-% change this line to \newcommand{\new}[1]{#1}.
+% \new marks wording revised on 15 Dec; it prints as plain text.
 \newcommand{\new}[1]{#1}
 \newcommand{\s}{\,s\xspace}
 \newcommand{\finding}[1]{\smallskip\noindent\textbf{#1}\xspace}
@@ -269,6 +268,8 @@ reads the weight files into memory from the moment of launch, the read
 overlaps the 44\s of CPU-side initialization and the start takes 78\s. On the
 network disk the same overlap \new{helps little (209 instead of 215\s)}, because the background
 read competes with the server's own Python imports for the disk.
+% Source: results/coldstart2/summary.md; the cache sizes (69 and 5 MB) and the 83 s
+% FlashInfer rebuild: results/coldstart_summary.md
 
 \begin{table}[t]
   \centering

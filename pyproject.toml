@@ -15,7 +15,7 @@ pythonpath = ["."]
 
 [tool.mypy]
 strict = true
-files = ["router", "sim", "experiments", "tests"]
+files = ["router", "sim", "experiments", "tests", "demo"]
 
 [[tool.mypy.overrides]]
 module = ["matplotlib", "matplotlib.*"]

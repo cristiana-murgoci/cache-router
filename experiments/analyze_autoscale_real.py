@@ -304,9 +304,19 @@ def load_run(folder: Path, name: str) -> Run:
         end_after_s=float(end["t"]) - float(stop["t"]) if stop and end else None)
 
 
+def recorded(folder: Path) -> list[str]:
+    return [p.stem for p in folder.glob("*.jsonl")
+            if NAME.match(p.stem) and (folder / f"scale_{p.stem}.csv").exists()]
+
+
+def unfinished(folder: Path) -> list[str]:
+    """Runs with data but no NAME.done: the controller did not exit cleanly, so the
+    driver will repeat them. Not read."""
+    return sorted(n for n in recorded(folder) if not (folder / f"{n}.done").exists())
+
+
 def load_runs(folder: Path) -> list[Run]:
-    names = [p.stem for p in folder.glob("*.jsonl")
-             if NAME.match(p.stem) and (folder / f"scale_{p.stem}.csv").exists()]
+    names = [n for n in recorded(folder) if (folder / f"{n}.done").exists()]
     runs = [load_run(folder, n) for n in names]
     runs.sort(key=lambda r: (rule_order(r.rule), r.start != "stock", r.repeat))
     return runs
@@ -584,6 +594,7 @@ def summary_md(folder: Path, runs: Sequence[Run], shown: Sequence[Run] = (),
           "Used: " + ", ".join(f"`{r.name}`" for r in runs) + ".", "",
           "Not used (other attempts, kept in their own folders):", ""]
     L += [f"- `{n}/`: {why}." for n, why in other_attempts(folder)]
+    L += [f"- `{n}`: not finished (no `{n}.done`); not read." for n in unfinished(folder)]
 
     if fleet:
         names = ", ".join(rep for _, rep in pool_names(runs))

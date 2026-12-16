@@ -73,6 +73,9 @@ def tree(tmp_path: Path) -> tuple[Path, list[Path]]:
     write(big4, "stock_cold_2", 8, 18, 3, 2)  # 31 s
     write(big4, "best_textonly_1", 8, 6, 3, 2)  # only on 16 vCPUs
     (big4 / "unfinished_1.json").write_text('{"ready_s": null, "log": []}')
+    # Not starts to compare: the timed launch (disk still filling) and a set-aside attempt.
+    write(size / "g6e.2xlarge", "size_g6e_2xlarge", 40, 60, 10, 5)
+    write(size / "failed" / "g6e.4xlarge.0130" / "breakdown", "stock_cold_1", 9, 9, 9, 9)
     return size, [cs2, cs3]
 
 

@@ -133,6 +133,7 @@ def write_run(folder: Path, name: str, events: list[dict[str, Any]], recorded: f
     events = sorted(events, key=lambda e: float(e["t"]))
     events.append({"t": events[-1]["t"], "event": "summary", "gpu_hours_window": recorded})
     (folder / f"{name}.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    (folder / f"{name}.done").write_text("")
     with (folder / f"scale_{name}.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["rid", "app", "scheduled", "status", "ttft_s", "total_s", "prompt_tokens",
