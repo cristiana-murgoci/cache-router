@@ -78,7 +78,7 @@ python3 -m pytest -v --no-header -p no:cacheprovider --basetemp "$TMP/pytest" \
   tests/test_analyze_demo.py::test_slow_requests_split_at_the_moment_replica_1_joined
 python3 -m mypy --strict --cache-dir "$MYPY_CACHE" experiments tests demo
 
-step "8. Every stored summary is rebuilt from the raw run files, unchanged"
+step "8. The five summaries behind the report's tables are rebuilt from the raw run files, unchanged"
 python3 -m demo.show same
 
 echo

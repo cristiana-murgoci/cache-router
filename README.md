@@ -15,6 +15,12 @@ Every result comes from real runs on AWS `g6e.xlarge` machines (one NVIDIA L40S
 each) serving `Qwen/Qwen3.5-9B` with vLLM 0.34.0, behind llm-d's endpoint picker
 and Envoy. Nothing in the report or the paper is simulated.
 
+![The system and the path of a scale-out: an autoscaler polls replica 0's metrics, starts a second GPU machine through the EC2 API, launches vLLM on it over SSH, and adds it to the router once it is healthy. Orange tags mark what this work changes; the bars compare vLLM's start, stock (376 s) and with shipped caches and the model on local NVMe (78 s).](paper/figures/architecture.png)
+
+*The system and the path of a scale-out (Figure 1 of the paper draft). Solid arrows carry
+requests; dashed blue arrows are the autoscaler's steps, in order; orange marks what this
+work changes. Requests queue inside each vLLM replica.*
+
 Cristiana Andreea Murgoci, CS 2430 (Advanced Computer Networks), Harvard, Fall 2026.
 
 ## What is in this repository
@@ -78,8 +84,8 @@ python3 -m experiments.controller --dry-run --log /tmp/dry.jsonl
 ```
 
 A walk through the project in about a minute of running time: stored results from the GPU
-runs, the boot timer and the autoscaler on fake machines, and a check that every stored
-summary is rebuilt unchanged from the raw run files. It changes nothing in the repository.
+runs, the boot timer and the autoscaler on fake machines, and a check that the five
+summaries behind the report's tables are rebuilt unchanged from the raw run files. It changes nothing in the repository.
 
 ```bash
 ./demo/offline_demo.sh          # Enter between steps; --all runs them without pausing

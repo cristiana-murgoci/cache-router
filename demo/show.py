@@ -5,7 +5,7 @@
     python3 -m demo.show events LOG  # the same for any controller log, e.g. a dry run
     python3 -m demo.show scaleout    # the real scale-outs: when replica 1 joined, and slow requests
     python3 -m demo.show autoscale   # one hour of real autoscaling: late requests by phase
-    python3 -m demo.show same        # every stored summary is rebuilt from the raw files, unchanged
+    python3 -m demo.show same        # the five summaries behind the report's tables rebuild unchanged
 
 demo/offline_demo.sh runs these in order, with the live steps (fake machines) in between.
 """
@@ -131,7 +131,8 @@ def autoscale() -> None:
 
 
 def same() -> None:
-    """Rebuild each stored summary from the raw run files and compare, byte for byte."""
+    """Rebuild the five summaries behind the report's tables from the raw run files and
+    compare, byte for byte."""
     from experiments import analyze_autoscale_real as aa
     from experiments import analyze_boot, analyze_coldstart, analyze_demo, analyze_routing
     from experiments.validate_sim import load_runs, measured
