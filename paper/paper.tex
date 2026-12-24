@@ -880,7 +880,7 @@ default scorer and behind load-only routing, five seeds per rate.
 requests/s (median TTFT at most 0.42\s). Between 4.4 and 4.8 requests/s its
 median TTFT is 0.6--0.8\s and its 99th percentile 1.6--2.5\s, and from 5.4
 requests/s on it is overloaded: its median TTFT is 4.8--23\s and its queue
-grows to 94--324 requests. Near this point the result depends strongly on the
+grows to 47--162 requests. Near this point the result depends strongly on the
 random arrivals, which is why every rate is run with several seeds. With two
 replicas, llm-d's cache-aware scorer lowers median TTFT by 18\% at 4.2
 requests/s and by 8\% at 7.2 requests/s compared with routing on queue length
@@ -931,9 +931,9 @@ fast a new one starts, matters more than which replica gets each request.
     \cmidrule(lr){2-6}\cmidrule(l){7-11}
     Replica 1 & EC2 & to SSH & launch & vLLM & total & slow & before & after & p99 TTFT (s) & max queue \\
     \midrule
-    Stock & 9.0 & 10.1 & 1.2 & 376.7 & 397.0 $\pm$ 1.4 & 49.4 $\pm$ 2.9\% & 79.4\% & 0.3\% & 8.35 $\pm$ 1.84 & 82 $\pm$ 16 \\
-    Shipped & 10.1 & 9.5 & 1.1 & 216.7 & 237.4 $\pm$ 1.0 & 31.8 $\pm$ 1.6\% & 79.1\% & 0.1\% & 6.90 $\pm$ 0.23 & 70 $\pm$ 4 \\
-    Best & 8.9 & 9.6 & 1.5 & 204.8 & 224.7 $\pm$ 1.9 & 27.6 $\pm$ 2.6\% & 72.4\% & 0.2\% & 5.80 $\pm$ 1.75 & 57 $\pm$ 19 \\
+    Stock & 9.0 & 10.1 & 1.2 & 376.7 & 397.0 $\pm$ 1.4 & 49.4 $\pm$ 2.9\% & 79.4\% & 0.3\% & 8.35 $\pm$ 1.84 & 41 $\pm$ 8 \\
+    Shipped & 10.1 & 9.5 & 1.1 & 216.7 & 237.4 $\pm$ 1.0 & 31.8 $\pm$ 1.6\% & 79.1\% & 0.1\% & 6.90 $\pm$ 0.23 & 35 $\pm$ 2 \\
+    Best & 8.9 & 9.6 & 1.5 & 204.8 & 224.7 $\pm$ 1.9 & 27.6 $\pm$ 2.6\% & 72.4\% & 0.2\% & 5.80 $\pm$ 1.75 & 28 $\pm$ 9 \\
     \bottomrule
   \end{tabular}
 \end{table*}
@@ -944,7 +944,7 @@ fast a new one starts, matters more than which replica gets each request.
 replica~0 behind llm-d. The load generator sends 1.5 requests/s for 60\s and
 then 5 requests/s, more than one replica serves within a second
 (\cref{sec:routing}), 3,500 requests in all. A threshold autoscaler polls
-replica~0's queue about every 2\s; when more than four requests wait at two
+replica~0's queue about every 2\s; when more than two requests wait at two
 polls in a row, it starts replica~1's stopped machine and, once SSH answers,
 vLLM on it, and adds replica~1 to llm-d once it answers \texttt{/health}. We
 compare three starts of replica~1, five runs each: stock (no compile caches,
@@ -958,7 +958,7 @@ replica~1 starts, every request queues on replica~0: with a stock start, 49\%
 of all requests wait more than a second for their first token; with shipped
 caches, 32\%; and with the best start, 28\% (\cref{fig:scaleout,tab:scaleout}).
 The 99th-percentile TTFT falls from 8.4 to 6.9 and 5.8\s, and the longest
-queue on replica~0 from 82 to 70 and 57 requests. Almost all slow requests are
+queue on replica~0 from 41 to 35 and 28 requests. Almost all slow requests are
 sent before replica~1 joins: 72--79\% of those are slow, against 0.1--0.3\%
 on average (at most 0.9\% in any run) of the requests sent after.
 

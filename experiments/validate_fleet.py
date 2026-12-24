@@ -35,6 +35,7 @@ from pathlib import Path
 
 from experiments.analyze_demo import NAMES, SLO_S
 from experiments.autoscale import STEP
+from experiments.polls import waiting_limit
 from experiments.validate_sim import (BLUE, GRID, INK, KV_BLOCK, KV_TOKENS, MUTED, ROUTER_BLOCK,
                                       RealRun, Row, err, percentile, read_rows, to_trace)
 from router.policy import LlmdWeighted, Policy
@@ -96,8 +97,12 @@ def load(runs: Path) -> list[Real]:
         if not rows_path.exists() or e.get("trigger_s") is None or joined is None:
             continue
         rule = e.get("rule") or {}
+        # The limit in real waiting requests, which is what the simulator's queue holds. A
+        # run saved without its rule used the script's limit of the time: 4 on a count
+        # that was twice the real queue.
+        limit = waiting_limit(e)
         out.append(Real(e["tag"], e["tag"].rsplit("_", 1)[0], read_rows(rows_path),
-                        float(e["trigger_s"]), float(joined), float(rule.get("QHI") or 4),
+                        float(e["trigger_s"]), float(joined), 2.0 if limit is None else limit,
                         int(rule.get("MAX_TOKENS") or 64)))
     return out
 

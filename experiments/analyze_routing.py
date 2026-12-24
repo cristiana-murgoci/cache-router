@@ -10,7 +10,9 @@ samples per run) and writes
     results/figures/routing_real.png     the comparison, one dot per run
 
 Latency numbers leave out the first 10% of each run, like the load generator's
-own summary. The cached-token share comes from vLLM: per request when the
+own summary. The queue samples are read through experiments/polls.py: an earlier
+version of the script saved the waiting counts doubled, and they are shown as they
+really were. The cached-token share comes from vLLM: per request when the
 server reports it, otherwise from its /metrics counters for the whole run.
 """
 
@@ -22,6 +24,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
+from experiments.polls import NOTE, read_polls
 from experiments.validate_sim import RealRun, Stats, load_runs, measured
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,23 +34,23 @@ ARMS = {"llmd": ("llm-d default", "#257de0"), "loadonly": ("load-only", "#f47230
 INK, MUTED, GRID = "#191919", "#666666", "#e4e4e4"
 
 
-def queue(tag: str) -> tuple[float, float, int]:
-    """Mean and maximum of requests waiting, and mean running, summed over replicas."""
+def queue(tag: str) -> tuple[float, float, int, bool]:
+    """Mean of requests waiting, mean running and the most waiting, summed over replicas,
+    and whether the file held doubled waiting counts (experiments/polls.py halves them)."""
     path = RUNS / f"queue_{tag}.tsv"
     if not path.exists():
-        return (float("nan"), float("nan"), 0)
+        return (float("nan"), float("nan"), 0, False)
     waiting: dict[str, float] = defaultdict(float)
     running: dict[str, float] = defaultdict(float)
-    for line in path.read_text().splitlines():
-        parts = line.split("\t")
-        if len(parts) == 4:
-            second = parts[0].split(".")[0]  # samples of one sweep share a second
-            waiting[second] += float(parts[2])
-            running[second] += float(parts[3])
+    polls = read_polls(path, waiting=2)
+    for parts, count in polls.rows:
+        second = parts[0].split(".")[0]  # samples of one sweep share a second
+        waiting[second] += count
+        running[second] += float(parts[3])
     if not waiting:
-        return (float("nan"), float("nan"), 0)
+        return (float("nan"), float("nan"), 0, False)
     return (statistics.fmean(waiting.values()), statistics.fmean(running.values()),
-            int(max(waiting.values())))
+            int(max(waiting.values())), polls.doubled)
 
 
 def spread(xs: list[float], fmt: str) -> str:
@@ -88,12 +91,15 @@ def summary(runs: list[RealRun], stats: dict[str, Stats]) -> str:
         out.append("")
     one = sorted((r for r in runs if r.replicas == 1), key=lambda r: r.rate)
     if one:
-        out += ["## One replica: how much load it takes", "",
-                "| req/s setting | arrived (req/s) | requests | TTFT p50 (s) | TTFT p99 (s) | "
+        queues = {r.tag: queue(r.tag) for r in one}
+        out += ["## One replica: how much load it takes", ""]
+        if any(doubled for *_, doubled in queues.values()):
+            out += [NOTE + ".", ""]
+        out += ["| req/s setting | arrived (req/s) | requests | TTFT p50 (s) | TTFT p99 (s) | "
                 "cached tokens | waiting, mean | waiting, max | running, mean |",
                 "|---|---|---|---|---|---|---|---|---|"]
         for r in one:
-            s, (w, run, wmax) = stats[r.tag], queue(r.tag)
+            s, (w, run, wmax, _) = stats[r.tag], queues[r.tag]
             q = f"{w:.1f} | {wmax} | {run:.1f}" if w == w else "n/a | n/a | n/a"  # NaN: no samples
             out.append(f"| {r.rate:g} | {arrived(r):.1f} | {s.n} | {s.p50:.3f} | {s.p99:.3f} | "
                        f"{s.hit_rate:.1%} | {q} |")

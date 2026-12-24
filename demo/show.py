@@ -100,14 +100,14 @@ def timeline(name: str = "threshold_stock_1") -> None:
 
 def scaleout() -> None:
     from experiments.analyze_demo import load, summary
+    from experiments.polls import read_polls
 
     print("Run 1 of 5 of each start: when the autoscaler fired and when replica 1 joined\n"
-          "(seconds since the load began; this experiment's own rule: more than 4 requests\n"
+          "(seconds since the load began; this experiment's own rule: more than 2 requests\n"
           "waiting on replica 0 at two polls in a row)\n")
     for cond in ("stock", "shipped", "best"):
         path = RESULTS / "scaleout_real" / f"timeline_{cond}_1.tsv"
-        for line in path.read_text().splitlines()[1:]:
-            t, _, _, event = (line.split("\t") + ["", "", "", ""])[:4]
+        for (t, _, _, event), _ in read_polls(path, waiting=1).rows:
             if event:
                 print(f"  {cond:8} {float(t):6.1f} s  {event}")
     print()

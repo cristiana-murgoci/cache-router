@@ -10,7 +10,9 @@ timeline_<run>.tsv (replica 0's queue every few seconds), demo_<run>.csv (every
 request, with its time to first token) and, when they were saved,
 boot_<run>.json (BOOT=1: when replica 1's machine was started, reported running,
 took SSH and launched vLLM) and replica 1's vLLM log (vllm_r1_<run>.log in older
-folders, vllm_demo_<run>_1.log in newer ones). Writes
+folders, vllm_demo_<run>_1.log in newer ones). The queue lengths and the limit of
+the scale-out rule are read through experiments/polls.py: an earlier version of the
+script saved them doubled, and they are shown as they really were. Writes
 
     <folder>/summary.md
         one row per run, then mean ± sd over the runs of each condition, where
@@ -32,6 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from experiments.polls import NOTE, read_polls, waiting_limit
 from experiments.validate_sim import percentile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,7 +69,10 @@ class Demo:
     boot: Boot | None = None
     log: Path | None = None  # replica 1's vLLM log
     booted: bool = False  # replica 1's machine was stopped and the autoscaler started it
-    rule: tuple[tuple[str, str], ...] = ()  # load and scale-out settings of the run
+    # Load and scale-out settings of the run; QHI is the limit in real waiting requests.
+    rule: tuple[tuple[str, str], ...] = ()
+    # The run's files hold doubled waiting counts (experiments/polls.py); shown corrected.
+    doubled: bool = False
 
 
 def read_boot(path: Path) -> Boot | None:
@@ -102,20 +108,25 @@ def load(runs: Path = RUNS) -> list[Demo]:
                     points.append((float(r["scheduled"]), float(r["ttft_s"])))
                 else:
                     failed += 1
-        waiting = 0
+        waiting, doubled = 0, False
         timeline = runs / f"timeline_{tag}.tsv"
         if timeline.exists():
-            for line in timeline.read_text().splitlines()[1:]:
-                parts = line.split("\t")
-                if len(parts) >= 2 and parts[1].strip():
-                    waiting = max(waiting, int(float(parts[1])))
+            polls = read_polls(timeline, waiting=1)
+            waiting = max((int(count) for _, count in polls.rows), default=0)
+            doubled = polls.doubled
         log = next((p for p in (runs / f"vllm_r1_{tag}.log", runs / f"vllm_demo_{tag}_1.log")
                     if p.exists()), None)
-        rule = tuple(sorted((str(k), str(v)) for k, v in (e.get("rule") or {}).items()))
+        rule = {str(k): str(v) for k, v in (e.get("rule") or {}).items()}
+        limit = waiting_limit(e)
+        if limit is not None:
+            # as a real queue length: an older run's file has the limit on the doubled count
+            doubled = doubled or float(rule["QHI"]) != limit
+            rule["QHI"] = f"{limit:g}"
         out.append(Demo(tag, tag.rsplit("_", 1)[0], e.get("trigger_s"), e.get("ready_s"),
                         e.get("startup_s"), (int(e.get("served_r0", 0)), int(e.get("served_r1", 0))),
                         tuple(points), failed, waiting, e.get("added_s"),
-                        read_boot(runs / f"boot_{tag}.json"), log, bool(e.get("boot")), rule))
+                        read_boot(runs / f"boot_{tag}.json"), log, bool(e.get("boot")),
+                        tuple(sorted(rule.items())), doubled))
     return sorted(out, key=order)
 
 
@@ -304,7 +315,9 @@ def intro(demos: Sequence[Demo]) -> list[str]:
             "requests; failed requests are counted apart. \"Joined\" is when the autoscaler "
             "wrote replica 1 into llm-d's endpoints file (older runs: when it answered). The "
             "longest queue is the most requests waiting on replica 0 at any poll. Produced by "
-            "`python3 -m experiments.analyze_demo`.", ""]
+            "`python3 -m experiments.analyze_demo`.", "",
+            *([f"{NOTE}, and so is the rule's limit, which that script applied to the doubled "
+               "count.", ""] if any(d.doubled for d in demos) else [])]
 
 
 def run_table(demos: Sequence[Demo]) -> list[str]:

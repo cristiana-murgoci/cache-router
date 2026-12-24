@@ -6,9 +6,21 @@
 # The fleet starts with replica 0 only behind llm-d. Load runs at RATE1 req/s
 # (default 1.5) for SWITCH seconds (60), then steps to RATE2 req/s (5) until
 # NREQ requests (2200) have been sent. A threshold autoscaler polls replica 0's
-# queue (vLLM's num_requests_waiting) every 2 s; when it exceeds QHI (4) twice
+# queue (vLLM's num_requests_waiting) every 2 s; when it exceeds QHI (2) twice
 # in a row, it starts vLLM on replica 1 and, as soon as replica 1 answers
 # /health, adds it to llm-d's endpoints file (llm-d reloads it live).
+#
+# QHI is 2 so that the rule fires for the same queue as in the published runs.
+# Those ran with QHI=4, but an earlier version of this script matched the start of
+# the metric's name, and vLLM 0.34 also has vllm:num_requests_waiting_by_reason,
+# whose two series add up to the total: every waiting request was counted twice,
+# so the rule fired when more than two requests were waiting at two polls in a
+# row. The name is now matched whole and the limit is in real requests. The
+# timeline's first line and "waiting": "exact" in the events file say that this
+# run's counts and limit are exact; files without them are from before, and the
+# analysis halves their counts and limit on read (experiments/polls.py).
+# (With SIGNAL=inflight the earlier version compared QHI with twice the waiting
+# requests plus the running ones; no published run used it.)
 #
 #   stock    replica 1 has no compile caches (stock vLLM, model on disk)
 #   shipped  replica 1 gets replica 0's compile caches, with the package source
@@ -27,7 +39,7 @@ IP0=$1; IP1=$2; COND=$3; RUN=$4; OUT=$5
 # Load step and scale-out rule; override from the environment.
 RATE1=${RATE1:-1.5}; RATE2=${RATE2:-5}; SWITCH=${SWITCH:-60}; NREQ=${NREQ:-2200}
 SIGNAL=${SIGNAL:-waiting}  # waiting = vLLM's queue; inflight = queue + running requests
-QHI=${QHI:-4}
+QHI=${QHI:-2}  # more than this many waiting (SIGNAL=waiting) at two polls in a row: scale out
 export RATE1 RATE2 SWITCH NREQ SIGNAL QHI
 KEY=~/.ssh/cs2430-sim
 KNOWN=${KNOWN_HOSTS:-$HOME/.ssh/known_hosts}
@@ -141,11 +153,12 @@ t_launch=$(now); $SSH ubuntu@$IP0 "$LOAD"; t_load=$(python3 -c "print($t_launch 
 
 # 4. Autoscaler.
 high=0; lost=0; t_trigger=""; t_ready=""; t_added=""
-timeline="$OUT/timeline_$tag.tsv"; printf "t\twaiting_r0\trunning_r0\tevent\n" > "$timeline"
+# The first line tells the analysis that the waiting counts below are exact (see the top).
+timeline="$OUT/timeline_$tag.tsv"; printf "# waiting: exact\nt\twaiting_r0\trunning_r0\tevent\n" > "$timeline"
 loading() { $SSH ubuntu@$IP0 "pgrep -f '[d]emo_$tag.csv' >/dev/null"; [ $? -ne 1 ]; }
 give_up=$(( $(date +%s) + 1800 ))
 while loading && [ "$(date +%s)" -lt "$give_up" ]; do
-  wr=$($SSH ubuntu@$IP0 "curl -s localhost:8000/metrics | awk '/^vllm:num_requests_waiting/{w+=\$2} /^vllm:num_requests_running/{r+=\$2} END{print w+0, r+0}'")
+  wr=$($SSH ubuntu@$IP0 "curl -s localhost:8000/metrics | awk '/^vllm:num_requests_waiting[{ ]/{w+=\$2} /^vllm:num_requests_running[{ ]/{r+=\$2} END{print w+0, r+0}'")
   if [ -z "$wr" ]; then  # no answer: stop if the machine is gone, otherwise try again
     lost=$((lost+1)); [ $lost -ge 5 ] && ! reachable $IP0 && stop_here "lost replica 0 during the run"
     sleep 2; continue
@@ -202,7 +215,9 @@ python3 - "$OUT" "$tag" "$t_load" "${t_trigger:-0}" "${t_ready:-0}" "${t_added:-
 import json, os, sys
 out, tag, t_load, t_trig, t_ready, t_add, n0, n1 = sys.argv[1], sys.argv[2], *map(float, sys.argv[3:])
 rel = lambda t: round(t - t_load, 1) if t else None
-json.dump({"tag": tag, "trigger_s": rel(t_trig), "ready_s": rel(t_ready), "added_s": rel(t_add),
+# "waiting": "exact": QHI in the rule below was compared with the real number of waiting requests
+json.dump({"tag": tag, "waiting": "exact",
+           "trigger_s": rel(t_trig), "ready_s": rel(t_ready), "added_s": rel(t_add),
            "startup_s": round(t_ready - t_trig, 1) if t_trig and t_ready else None,
            "served_r0": int(n0), "served_r1": int(n1),
            "ready_after_load": os.environ.get("READY_AFTER_LOAD") == "1",

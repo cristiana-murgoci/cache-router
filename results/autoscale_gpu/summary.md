@@ -2,12 +2,14 @@
 
 Load steps up after 60 s; a threshold autoscaler watching replica 0 starts vLLM on replica 1 and adds it to llm-d once it answers. Times are seconds after the load started. "Slow" means time to first token above 1 s. Produced by `python3 -m experiments.analyze_demo`.
 
+Waiting counts that an earlier version of the poll script recorded doubled are shown corrected.
+
 | run | replica 1 | autoscaler fired | replica 1 ready | start-up (s) | back under the SLO | slow requests | failed | TTFT p50 (s) | TTFT p99 (s) | longest queue | served by replica 0 / 1 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `shipped_1` | Shipped compile caches | 76 | 133 | 57 | 133 | 72 of 2200 (3%) | 0 | 0.34 | 1.3 | 12 | 1349 / 851 |
-| `shipped_2` | Shipped compile caches | 77 | 133 | 56 | 133 | 153 of 2200 (7%) | 0 | 0.34 | 1.5 | 10 | 1343 / 857 |
-| `stock_1` | Stock vLLM | 76 | 223 | 147 | 223 | 461 of 2200 (21%) | 0 | 0.41 | 3.1 | 30 | 1570 / 630 |
-| `stock_2` | Stock vLLM | 76 | 223 | 147 | 228 | 482 of 2200 (22%) | 0 | 0.43 | 3.3 | 28 | 1568 / 632 |
+| `shipped_1` | Shipped compile caches | 76 | 133 | 57 | 133 | 72 of 2200 (3%) | 0 | 0.34 | 1.3 | 6 | 1349 / 851 |
+| `shipped_2` | Shipped compile caches | 77 | 133 | 56 | 133 | 153 of 2200 (7%) | 0 | 0.34 | 1.5 | 5 | 1343 / 857 |
+| `stock_1` | Stock vLLM | 76 | 223 | 147 | 223 | 461 of 2200 (21%) | 0 | 0.41 | 3.1 | 15 | 1570 / 630 |
+| `stock_2` | Stock vLLM | 76 | 223 | 147 | 228 | 482 of 2200 (22%) | 0 | 0.43 | 3.3 | 14 | 1568 / 632 |
 
 ## Where replica 1's start-up time went
 

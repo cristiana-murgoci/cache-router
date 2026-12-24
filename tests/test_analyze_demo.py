@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from experiments import analyze_demo as a
+from experiments.polls import EXACT_LINE
 
 LOG = """vllm_env: venv=/home/ubuntu/vllm-env
 (APIServer pid=1) INFO 12-15 04:17:34 [startup.py:38] version 0.34.0
@@ -24,17 +25,28 @@ LOG_SPAN = 38.0  # 04:17:34 to 04:18:12
 
 def write_run(folder: Path, tag: str, ttfts: list[tuple[float, float]], *, startup: float = 100.0,
               trigger: float = 10.0, boot: bool = True, log_name: str | None = None,
-              waiting: tuple[int, ...] = (0, 3, 9), failed: int = 0) -> None:
+              waiting: tuple[int, ...] = (0, 3, 9), failed: int = 0,
+              doubled: bool = False) -> None:
+    """A run as autoscale_demo.sh saves it: `waiting` requests in the queue at each poll,
+    and a rule that fires above 2. With doubled=True, as its earlier version saved it:
+    every waiting request counted twice, the limit set on that count, and nothing in
+    the files that says so."""
+    twice = 2 if doubled else 1
     events = {"tag": tag, "trigger_s": trigger, "ready_s": trigger + startup,
               "added_s": trigger + startup + 0.1, "startup_s": startup, "served_r0": 1,
               "served_r1": 1, "boot": boot,
-              "rule": {"RATE1": "1.5", "RATE2": "5", "SWITCH": "60", "NREQ": "9", "QHI": "4"}}
+              "rule": {"RATE1": "1.5", "RATE2": "5", "SWITCH": "60", "NREQ": "9",
+                       "QHI": str(2 * twice)}}
+    if not doubled:
+        events["waiting"] = "exact"
     (folder / f"events_{tag}.json").write_text(json.dumps(events))
     rows = ["rid,app,scheduled,status,ttft_s,total_s,prompt_tokens,cached_tokens"]
     rows += [f"{i},0,{t},200,{y},1.0,3004,0" for i, (t, y) in enumerate(ttfts)]
     rows += [f"{len(ttfts) + i},0,50.0,503,,0.0,0,0" for i in range(failed)]
     (folder / f"demo_{tag}.csv").write_text("\n".join(rows) + "\n")
-    lines = ["t\twaiting_r0\trunning_r0\tevent"] + [f"{2 * i}\t{w}\t1\t" for i, w in enumerate(waiting)]
+    lines = [] if doubled else [EXACT_LINE]
+    lines += ["t\twaiting_r0\trunning_r0\tevent"]
+    lines += [f"{2 * i}\t{twice * w}\t1\t" for i, w in enumerate(waiting)]
     (folder / f"timeline_{tag}.tsv").write_text("\n".join(lines) + "\n")
     if boot:
         times = {"start_call": 1000.0, "running": 1010.0, "ssh": 1020.0, "vllm_started": 1021.5,
@@ -89,6 +101,43 @@ def test_slow_requests_split_at_the_moment_replica_1_joined(tmp_path: Path) -> N
     assert m["slow"] == pytest.approx(4 / 6)  # failed requests are not in the share
     assert (m["slow_before"], m["slow_after"]) == (0.75, 0.5)
     assert m["failed"] == 1.0 and m["max_waiting"] == 9.0
+
+
+def test_a_run_recorded_doubled_shows_its_real_queue_and_its_real_limit(tmp_path: Path) -> None:
+    write_run(tmp_path, "stock_1", [(1.0, 0.5)], doubled=True)
+    assert "\t18\t" in (tmp_path / "timeline_stock_1.tsv").read_text()  # 9 waiting, saved as 18
+    (d,) = a.load(tmp_path)
+    assert d.doubled and d.max_waiting == 9 and dict(d.rule)["QHI"] == "2"
+    text = a.summary([d])
+    assert "when more than 2 requests wait at two polls in a row" in text
+    assert ("recorded doubled are shown corrected, and so is the rule's limit, which that "
+            "script applied to the doubled count.") in text
+
+
+def test_runs_of_the_fixed_script_are_shown_as_saved_next_to_older_ones(tmp_path: Path) -> None:
+    write_run(tmp_path, "stock_1", [(1.0, 0.5)])
+    (new,) = a.load(tmp_path)
+    assert not new.doubled and new.max_waiting == 9 and dict(new.rule)["QHI"] == "2"
+    assert "doubled" not in a.summary([new])  # nothing was corrected, so nothing to say
+    write_run(tmp_path, "stock_2", [(1.0, 0.5)], doubled=True)
+    demos = a.load(tmp_path)
+    assert [d.max_waiting for d in demos] == [9, 9] and demos[0].rule == demos[1].rule
+    text = a.summary(demos)
+    # one rule for both, so the load and the rule are still described in full
+    assert "when more than 2 requests wait at two polls in a row" in text
+    assert "recorded doubled are shown corrected" in text
+
+
+def test_the_simulator_gets_the_rule_with_its_limit_in_real_requests(tmp_path: Path) -> None:
+    from experiments import validate_fleet
+
+    write_run(tmp_path, "stock_1", [(1.0, 0.5)], doubled=True)  # saved as QHI 4
+    write_run(tmp_path, "stock_2", [(1.0, 0.5)])  # saved as QHI 2, and exact
+    write_run(tmp_path, "stock_3", [(1.0, 0.5)], doubled=True)
+    events = json.loads((tmp_path / "events_stock_3.json").read_text())
+    del events["rule"]  # a run from before the rule was saved: the script's 4, doubled count
+    (tmp_path / "events_stock_3.json").write_text(json.dumps(events))
+    assert [r.qhi for r in validate_fleet.load(tmp_path)] == [2.0, 2.0, 2.0]
 
 
 def test_mean_and_sample_sd_per_condition_and_the_median_run(tmp_path: Path) -> None:

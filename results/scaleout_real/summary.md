@@ -1,26 +1,28 @@
 # Real scale-out from one replica to two
 
-The load generator sends 1.5 requests/s for 60 s, then 5 requests/s, 3500 requests in all. A threshold autoscaler polls replica 0's queue (vLLM's waiting requests) about every 2 s and starts replica 1 when more than 4 requests wait at two polls in a row; llm-d gets replica 1 once it answers /health. Replica 1's machine was stopped before every run, and the autoscaler's decision starts it through EC2 (BOOT=1), so its start includes the EC2 start, the boot, and an empty page cache. Times are seconds after the load started. "Slow" means time to first token (TTFT) above 1 s, among answered requests; failed requests are counted apart. "Joined" is when the autoscaler wrote replica 1 into llm-d's endpoints file (older runs: when it answered). The longest queue is the most requests waiting on replica 0 at any poll. Produced by `python3 -m experiments.analyze_demo`.
+The load generator sends 1.5 requests/s for 60 s, then 5 requests/s, 3500 requests in all. A threshold autoscaler polls replica 0's queue (vLLM's waiting requests) about every 2 s and starts replica 1 when more than 2 requests wait at two polls in a row; llm-d gets replica 1 once it answers /health. Replica 1's machine was stopped before every run, and the autoscaler's decision starts it through EC2 (BOOT=1), so its start includes the EC2 start, the boot, and an empty page cache. Times are seconds after the load started. "Slow" means time to first token (TTFT) above 1 s, among answered requests; failed requests are counted apart. "Joined" is when the autoscaler wrote replica 1 into llm-d's endpoints file (older runs: when it answered). The longest queue is the most requests waiting on replica 0 at any poll. Produced by `python3 -m experiments.analyze_demo`.
+
+Waiting counts that an earlier version of the poll script recorded doubled are shown corrected, and so is the rule's limit, which that script applied to the doubled count.
 
 ## Every run
 
 | run | replica 1 | autoscaler fired | replica 1 joined | decision to healthy (s) | back under the SLO | slow requests | slow: sent before / after joining | failed | TTFT p50 (s) | TTFT p99 (s) | longest queue | served by replica 0 / 1 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `stock_1` | Stock vLLM | 75 | 474 | 399 | 479 | 1849 of 3500 (53%) | 1837 of 2187 (84%) / 12 of 1313 (1%) | 0 | 1.21 | 10.9 | 106 | 2858 / 642 |
-| `stock_2` | Stock vLLM | 75 | 471 | 396 | 471 | 1599 of 3500 (46%) | 1595 of 2169 (74%) / 4 of 1331 (0%) | 0 | 0.82 | 6.8 | 66 | 2857 / 643 |
-| `stock_3` | Stock vLLM | 75 | 470 | 395 | 470 | 1800 of 3500 (51%) | 1800 of 2164 (83%) / 0 of 1336 (0%) | 0 | 1.10 | 8.8 | 86 | 2844 / 656 |
-| `stock_4` | Stock vLLM | 75 | 472 | 398 | 472 | 1657 of 3500 (47%) | 1653 of 2178 (76%) / 4 of 1322 (0%) | 0 | 0.84 | 6.3 | 68 | 2856 / 644 |
-| `stock_5` | Stock vLLM | 75 | 472 | 397 | 472 | 1747 of 3500 (50%) | 1746 of 2176 (80%) / 1 of 1324 (0%) | 0 | 1.00 | 8.9 | 84 | 2844 / 656 |
-| `shipped_1` | Shipped compile caches | 76 | 314 | 238 | 314 | 1038 of 3500 (30%) | 1038 of 1408 (74%) / 0 of 2092 (0%) | 0 | 0.41 | 7.0 | 76 | 2450 / 1050 |
-| `shipped_2` | Shipped compile caches | 76 | 314 | 239 | 314 | 1065 of 3499 (30%) | 1065 of 1410 (76%) / 0 of 2089 (0%) | 1 | 0.42 | 6.7 | 64 | 2438 / 1061 |
-| `shipped_3` | Shipped compile caches | 75 | 312 | 236 | 312 | 1153 of 3500 (33%) | 1152 of 1396 (83%) / 1 of 2104 (0%) | 0 | 0.42 | 7.2 | 70 | 2435 / 1065 |
-| `shipped_4` | Shipped compile caches | 75 | 312 | 237 | 312 | 1146 of 3500 (33%) | 1142 of 1399 (82%) / 4 of 2101 (0%) | 0 | 0.43 | 6.7 | 68 | 2433 / 1067 |
-| `shipped_5` | Shipped compile caches | 76 | 313 | 238 | 313 | 1154 of 3500 (33%) | 1152 of 1404 (82%) / 2 of 2096 (0%) | 0 | 0.43 | 7.0 | 70 | 2442 / 1058 |
-| `best_1` | Shipped caches, text-only, files read ahead | 75 | 301 | 225 | 300 | 896 of 3500 (26%) | 896 of 1328 (67%) / 0 of 2172 (0%) | 0 | 0.38 | 4.6 | 44 | 2408 / 1092 |
-| `best_2` | Shipped caches, text-only, files read ahead | 75 | 303 | 228 | 303 | 863 of 3500 (25%) | 861 of 1336 (64%) / 2 of 2164 (0%) | 0 | 0.40 | 4.0 | 36 | 2397 / 1103 |
-| `best_3` | Shipped caches, text-only, files read ahead | 75 | 298 | 223 | 298 | 947 of 3500 (27%) | 946 of 1320 (72%) / 1 of 2180 (0%) | 0 | 0.40 | 5.0 | 52 | 2385 / 1115 |
-| `best_4` | Shipped caches, text-only, files read ahead | 75 | 299 | 223 | 299 | 1073 of 3500 (31%) | 1064 of 1321 (81%) / 9 of 2179 (0%) | 0 | 0.41 | 7.3 | 72 | 2380 / 1120 |
-| `best_5` | Shipped caches, text-only, files read ahead | 76 | 300 | 224 | 305 | 1048 of 3500 (30%) | 1033 of 1327 (78%) / 15 of 2173 (1%) | 0 | 0.41 | 8.0 | 80 | 2397 / 1103 |
+| `stock_1` | Stock vLLM | 75 | 474 | 399 | 479 | 1849 of 3500 (53%) | 1837 of 2187 (84%) / 12 of 1313 (1%) | 0 | 1.21 | 10.9 | 53 | 2858 / 642 |
+| `stock_2` | Stock vLLM | 75 | 471 | 396 | 471 | 1599 of 3500 (46%) | 1595 of 2169 (74%) / 4 of 1331 (0%) | 0 | 0.82 | 6.8 | 33 | 2857 / 643 |
+| `stock_3` | Stock vLLM | 75 | 470 | 395 | 470 | 1800 of 3500 (51%) | 1800 of 2164 (83%) / 0 of 1336 (0%) | 0 | 1.10 | 8.8 | 43 | 2844 / 656 |
+| `stock_4` | Stock vLLM | 75 | 472 | 398 | 472 | 1657 of 3500 (47%) | 1653 of 2178 (76%) / 4 of 1322 (0%) | 0 | 0.84 | 6.3 | 34 | 2856 / 644 |
+| `stock_5` | Stock vLLM | 75 | 472 | 397 | 472 | 1747 of 3500 (50%) | 1746 of 2176 (80%) / 1 of 1324 (0%) | 0 | 1.00 | 8.9 | 42 | 2844 / 656 |
+| `shipped_1` | Shipped compile caches | 76 | 314 | 238 | 314 | 1038 of 3500 (30%) | 1038 of 1408 (74%) / 0 of 2092 (0%) | 0 | 0.41 | 7.0 | 38 | 2450 / 1050 |
+| `shipped_2` | Shipped compile caches | 76 | 314 | 239 | 314 | 1065 of 3499 (30%) | 1065 of 1410 (76%) / 0 of 2089 (0%) | 1 | 0.42 | 6.7 | 32 | 2438 / 1061 |
+| `shipped_3` | Shipped compile caches | 75 | 312 | 236 | 312 | 1153 of 3500 (33%) | 1152 of 1396 (83%) / 1 of 2104 (0%) | 0 | 0.42 | 7.2 | 35 | 2435 / 1065 |
+| `shipped_4` | Shipped compile caches | 75 | 312 | 237 | 312 | 1146 of 3500 (33%) | 1142 of 1399 (82%) / 4 of 2101 (0%) | 0 | 0.43 | 6.7 | 34 | 2433 / 1067 |
+| `shipped_5` | Shipped compile caches | 76 | 313 | 238 | 313 | 1154 of 3500 (33%) | 1152 of 1404 (82%) / 2 of 2096 (0%) | 0 | 0.43 | 7.0 | 35 | 2442 / 1058 |
+| `best_1` | Shipped caches, text-only, files read ahead | 75 | 301 | 225 | 300 | 896 of 3500 (26%) | 896 of 1328 (67%) / 0 of 2172 (0%) | 0 | 0.38 | 4.6 | 22 | 2408 / 1092 |
+| `best_2` | Shipped caches, text-only, files read ahead | 75 | 303 | 228 | 303 | 863 of 3500 (25%) | 861 of 1336 (64%) / 2 of 2164 (0%) | 0 | 0.40 | 4.0 | 18 | 2397 / 1103 |
+| `best_3` | Shipped caches, text-only, files read ahead | 75 | 298 | 223 | 298 | 947 of 3500 (27%) | 946 of 1320 (72%) / 1 of 2180 (0%) | 0 | 0.40 | 5.0 | 26 | 2385 / 1115 |
+| `best_4` | Shipped caches, text-only, files read ahead | 75 | 299 | 223 | 299 | 1073 of 3500 (31%) | 1064 of 1321 (81%) / 9 of 2179 (0%) | 0 | 0.41 | 7.3 | 36 | 2380 / 1120 |
+| `best_5` | Shipped caches, text-only, files read ahead | 76 | 300 | 224 | 305 | 1048 of 3500 (30%) | 1033 of 1327 (78%) / 15 of 2173 (1%) | 0 | 0.41 | 8.0 | 40 | 2397 / 1103 |
 
 ## Mean ± sd per condition
 
@@ -28,9 +30,9 @@ Over the runs of each condition; sd is the sample standard deviation (n - 1). Sh
 
 | replica 1 | runs | decision to healthy (s) | slow | slow, sent before joining | slow, sent after joining | TTFT p99 (s) | longest queue | failed per run |
 |---|---|---|---|---|---|---|---|---|
-| Stock vLLM | 5 | 397.0 ± 1.4 | 49.4 ± 2.9% | 79.4 ± 4.5% | 0.3 ± 0.4% | 8.35 ± 1.84 | 82.0 ± 16.2 | 0.0 ± 0.0 |
-| Shipped compile caches | 5 | 237.4 ± 1.0 | 31.8 ± 1.6% | 79.1 ± 4.1% | 0.1 ± 0.1% | 6.90 ± 0.23 | 69.6 ± 4.3 | 0.2 ± 0.4 |
-| Shipped caches, text-only, files read ahead | 5 | 224.7 ± 1.9 | 27.6 ± 2.6% | 72.4 ± 6.8% | 0.2 ± 0.3% | 5.80 ± 1.75 | 56.8 ± 18.6 | 0.0 ± 0.0 |
+| Stock vLLM | 5 | 397.0 ± 1.4 | 49.4 ± 2.9% | 79.4 ± 4.5% | 0.3 ± 0.4% | 8.35 ± 1.84 | 41.0 ± 8.1 | 0.0 ± 0.0 |
+| Shipped compile caches | 5 | 237.4 ± 1.0 | 31.8 ± 1.6% | 79.1 ± 4.1% | 0.1 ± 0.1% | 6.90 ± 0.23 | 34.8 ± 2.2 | 0.2 ± 0.4 |
+| Shipped caches, text-only, files read ahead | 5 | 224.7 ± 1.9 | 27.6 ± 2.6% | 72.4 ± 6.8% | 0.2 ± 0.3% | 5.80 ± 1.75 | 28.4 ± 9.3 | 0.0 ± 0.0 |
 
 ## Where replica 1's start-up time went: machine and vLLM
 
