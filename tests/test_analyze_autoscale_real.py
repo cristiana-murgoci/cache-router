@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -138,3 +139,19 @@ def test_the_figure_is_drawn(folder: Path, tmp_path: Path) -> None:
     runs = a.pick(a.load_runs(folder))
     path = a.figure(runs, tmp_path / "out" / "autoscale_real.pdf")
     assert path.stat().st_size > 1000
+
+
+# sha1 of results/autoscale_1h/summary.md as published in the course report
+PUBLISHED_1H = "4226aab9ca8a5adc2d7fc0bdeae25f47268bf3fb"
+
+
+def test_the_stored_one_hour_summary_is_rebuilt_unchanged() -> None:
+    """The real 1-hour runs are published: nothing may change a byte of their summary.
+    Compared with the published text's checksum, not with the file in the checkout, which
+    every run of the analysis writes again."""
+    if not (a.RUNS / "summary.md").exists():
+        pytest.skip("results/autoscale_1h is not in this checkout")
+    runs = a.load_runs(a.RUNS)
+    assert {r.variant for r in runs} == {""} and not a.is_fleet(runs)
+    built = a.summary_md(a.RUNS, runs, a.pick(runs), a.FIGURE)
+    assert hashlib.sha1(built.encode()).hexdigest() == PUBLISHED_1H

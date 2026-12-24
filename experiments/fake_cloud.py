@@ -2,7 +2,8 @@
 
 `FakeCloud` keeps the state of a few pretend instances. `start` makes one
 "pending" and, `pending_s` later, "running". `stop` kills its server and makes
-it "stopping" and, `stopping_s` later, "stopped". `FakeHost` is the matching
+it "stopping" and, `stopping_s` later, "stopped"; `power_off` does the same
+without a cloud call, as a machine that shuts itself down. `FakeHost` is the matching
 Host. SSH "answers" `ssh_s` after the machine is running. The launch command
 does what start_vllm.sh followed by `tail -F ~/vllm.log` does on a real
 machine: it starts a mock vLLM replica as a detached process that writes a
@@ -77,6 +78,7 @@ class FakeCloud:
         # reads can lag its writes
         self.stale_reads = stale_reads
         self.calls: list[tuple[str, str]] = []  # (start|stop, instance id), in order
+        self.powered_off: list[str] = []  # machines told to power themselves off, in order
         self._lock = threading.Lock()
         workdir.mkdir(parents=True, exist_ok=True)
 
@@ -137,6 +139,17 @@ class FakeCloud:
             return
         pf.unlink(missing_ok=True)
         _terminate(pid)
+
+    def power_off(self, instance_id: str) -> bool:
+        """The machine powers itself off (no cloud call): as `stop`, if it is running."""
+        with self._lock:
+            m = self._get(instance_id)
+            if m.state != "running":
+                return False
+            self._kill(m)
+            m.state, m.until = "stopping", time.monotonic() + self.stopping_s
+            self.powered_off.append(instance_id)
+            return True
 
     def boot_now(self, instance_id: str) -> None:
         """Make a machine running at once (for replicas the controller does not manage)."""
@@ -201,6 +214,9 @@ class FakeHost:
 
     def endpoint(self, inst: Instance) -> tuple[str, int]:
         return "127.0.0.1", self.cloud.machines[inst.id].port
+
+    async def power_off(self, inst: Instance) -> bool:
+        return self.cloud.power_off(inst.id)
 
     def spawn(self, instance_id: str) -> None:
         """Start a replica on a running machine and return at once (no log is followed)."""

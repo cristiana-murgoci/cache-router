@@ -39,28 +39,51 @@
 #                  stops gpu1, and the load follows real arrival times from the
 #                  Azure LLM inference trace 2024 (experiments/traces.py), not
 #                  compressed in time. SCALE_RUNS lists RULE:START pairs, RULE in
-#                  static1 static2 threshold predictive, START in stock (no
+#                  threshold, predictive or staticK (a fixed fleet of K replicas,
+#                  K from 1 to the pool's size plus 1), START in stock (no
 #                  compile caches, model on EBS) or best (start_best.sh: shipped
 #                  compile caches, text-only, the Python files and weights read
 #                  ahead from EBS). RULE:START:REPEAT names a repeat (default
-#                  SCALE_REP, or 1). The predictive rule looks ahead by the mean
-#                  time from decision to serving in that START's finished
-#                  threshold runs (or SCALE_LEAD_STOCK, SCALE_LEAD_BEST; 450 and
-#                  150 s if there are none), so run threshold first.
+#                  SCALE_REP, or 1). RULE-VARIANT runs a rule with other settings:
+#                  one or more joined by '+', each a letter and a number, as in
+#                  predictive-h1.0:best:2 or threshold-q2+d120:stock (the table
+#                  is at variant_args). The run's files are then named
+#                  RULE-VARIANT_START_REPEAT. The predictive rule looks ahead by
+#                  SCALE_LEAD_STOCK or SCALE_LEAD_BEST seconds if set, else by the
+#                  mean time from decision to serving in that START's finished
+#                  threshold runs (any variant), else by 450 and 150 s: set them,
+#                  or run threshold first. The log says which was used.
 #                  SCALE_HOURS (default 3), SCALE_PEAK (requests/s in the busiest
 #                  5 minutes, default 6), SCALE_DIR (default autoscale_real).
 #                  SCALE_UNTIL (seconds since 1970) skips every run that would
 #                  end after that moment, such as the end of the AWS sign-in.
+#                  A folder's arrivals are made once: with another SCALE_HOURS,
+#                  peak or SCALE_START the phase stops and says so (use another
+#                  SCALE_DIR). A pool machine that finds no capacity is waited
+#                  for: its run is prepared again, POOL_ROUNDS times in all
+#                  (default 4, about an hour), before the run is skipped. A run
+#                  whose request file could not be copied from gpu0 at its end is
+#                  not repeated: the next session copies the file first.
 #      pool_setup  the autoscaler's other machines: new g6e.xlarge machines gpu2 and
 #                  gpu3 (POOL_NEW, default "2 3") from the saved image, set up as gpu1 is
 #                  (files, FlashInfer check), then stopped. They are kept, and listed in
 #                  results/gpu_night/pool.txt (NAME ID PRIVATE PUBLIC; the public address
 #                  changes at every start). A machine listed there that still exists is skipped.
 #      fleet       scale with a pool of machines: gpu1 and those in pool.txt. Same
-#                  settings as scale, but FLEET_RUNS (rules also static4), FLEET_PEAK
-#                  (default 11) and SCALE_DIR (default autoscale_fleet). Every pool
-#                  machine is prepared for the run's start, in parallel, and stopped;
-#                  the controller may start all of them.
+#                  settings as scale, but FLEET_RUNS (fixed fleets up to static4 with
+#                  three pool machines), FLEET_PEAK (default 11) and SCALE_DIR
+#                  (default autoscale_fleet). Every pool machine is prepared for the
+#                  run's start, in parallel, and stopped; the controller may start
+#                  all of them. For a curve of cost against late requests, run each
+#                  rule at several settings and with both starts, for example
+#                    FLEET_RUNS="static2:best static3:best static4:best threshold:stock
+#                      threshold:best threshold-q2:stock threshold-q2:best
+#                      predictive-h1.0:stock predictive-h1.0:best predictive-h1.4:stock
+#                      predictive-h1.4:best"
+#                  and experiments/analyze_autoscale_real.py draws it. Such a list takes
+#                  longer than an `aws login` sign-in lasts: use a key that lasts
+#                  (AWS_PROFILE), or SCALE_UNTIL. If the sign-in ends during a run, the
+#                  session ends there and says so.
 #      size        bigger machines (SIZE_TYPES, default g6e.2xlarge g6e.4xlarge), one
 #                  at a time from the saved image, disk filled at 300 MiB/s: the timed
 #                  start after the launch, then the cold-start breakdown (native, then
@@ -73,7 +96,11 @@
 #    ami, pool_setup and size need neither gpu0 nor gpu1 once the image exists: a
 #    session with only these phases leaves both stopped.
 # 3. Stops both machines and every pool machine it may have started, whatever
-#    happened. Each machine also powers itself
+#    happened. If AWS refuses (an expired sign-in), each is told over SSH to power
+#    off instead, the pool machines at the addresses in the last controller's log,
+#    or where a run's preparation started them (results/gpu_night/addr_gpuN). One
+#    whose start AWS accepted just before the sign-in ended has no known address:
+#    it cannot be told, and has no power-off of its own yet. Each machine also powers itself
 #    off MAX_MIN minutes (default 330) after this script first reaches it, so
 #    a laptop that sleeps or loses its network cannot leave them running.
 #
@@ -127,6 +154,7 @@ LAUNCHED=""; FSR_SNAP=""  # test machines launched from an image, and a snapshot
 POOL=$STATE/pool.txt; POOL_N=1
 POOL_TOUCHED=""  # pool machines besides gpu1 that this session may have started: stopped on exit
 CTL_PID=""  # the controller while it runs
+CTL_LOG=""  # the log of the last controller started: where its pool machines last ran (cleanup)
 PREP_PIDS=""  # pool machines being prepared in the background (fleet and scale runs)
 SUBNET=subnet-0cd44cad4fdc790c9; KEYNAME=cs2430-sim
 CR=cr-04b9199668c20a4c4  # gpu1's capacity reservation: one g6e.xlarge in us-east-1b, until 15 Dec 23:00 UTC
@@ -218,8 +246,13 @@ cleanup() {
     [ -n "$STARTED" ] && [ -n "$IP1" ] && $SSH ubuntu@$IP1 'sudo rm -f /etc/cron.d/cs2430-poweroff' > /dev/null 2>&1
     log "stopping$ids"
     if ! stop_each $ids; then
-      log "AWS refused or did not finish the stop; powering the running machines off over SSH as well"
-      for ip in $up $IP0 $IP1; do $SSH ubuntu@$ip 'sudo shutdown -h now' 2> /dev/null; done
+      # When AWS refuses (an expired sign-in), it does not say where the pool machines are
+      # either. The controller started them at new addresses: its log has those. One still
+      # being prepared for a run (a background job) is at the address in its addr_gpuN file.
+      up=$(printf '%s\n' $up $(last_addresses "$CTL_LOG") $(cat "$STATE"/addr_gpu* 2> /dev/null) $IP0 $IP1 \
+        | awk 'NF && !seen[$0]++' | tr '\n' ' ')  # each address once
+      log "AWS refused or did not finish the stop; powering the running machines off over SSH as well: ${up% } (a pool machine started a moment before is not among them: check the EC2 console)"
+      for ip in $up; do $SSH ubuntu@$ip 'sudo shutdown -h now' 2> /dev/null; done
     fi
   fi
   if [ -n "${LAUNCHED// /}" ]; then
@@ -286,6 +319,8 @@ classify() {
     *InsufficientInstanceCapacity*) echo nocap ;;
     # before the sign-in patterns: AWS can call a reservation that has ended "expired"
     *CapacityReservation* | *ReservationCapacityExceeded* | *"Capacity Reservation"* | *"capacity reservation"* | *"Reservation cr-"*) echo reservation ;;
+    # before the sign-in patterns too: a captive portal's certificate "has expired", the sign-in has not
+    *"SSL validation failed"* | *"certificate verify failed"*) echo net ;;
     *expired* | *reauthenticate* | *ExpiredToken* | *AuthFailure* | *"locate credentials"*) echo auth ;;
     # the network or AWS itself, for a moment: worth another try
     *RequestLimitExceeded* | *InternalError* | *Unavailable* | *"Could not connect"* | *"timed out"* | *"Read timeout"* | *"Connect timeout"*) echo net ;;
@@ -301,6 +336,40 @@ address() {  # address INSTANCE PublicIpAddress|PrivateIpAddress
 ec2_state() {
   aws ec2 describe-instances --region $R --instance-ids "$1" \
     --query 'Reservations[0].Instances[0].State.Name' --output text 2> /dev/null
+}
+signed_in() {  # 1 if AWS refuses this sign-in (expired, most likely); 0 if it answers, or fails otherwise
+  local o n    # Asked twice, 5 s apart: the session ends on a 1.
+  for n in 1 2; do
+    o=$(aws ec2 describe-instances --region $R --instance-ids $G0 \
+      --query 'Reservations[0].Instances[0].State.Name' --output text 2>&1) && return 0
+    [ "$(classify "$o")" = auth ] || return 0
+    [ $n = 1 ] && sleep 5
+  done
+  return 1
+}
+last_addresses() {  # last_addresses LOG: the public address of each pool machine that a controller's
+  [ -s "$1" ] || return 0  # log (experiments/controller.py) last saw pending or running
+  python3 - "$1" <<'PY'
+import json
+import sys
+
+state, address = {}, {}
+for line in open(sys.argv[1]):
+    try:
+        e = json.loads(line)
+    except ValueError:
+        continue
+    i = e.get("instance")
+    if not i:
+        continue
+    if e.get("event") == "ec2_state":
+        state[i] = e.get("to")
+        if e.get("to") in ("pending", "stopped"):
+            address.pop(i, None)  # the address changes at every start
+    if e.get("event") in ("ec2_state", "boot") and e.get("public_ip"):
+        address[i] = e["public_ip"]
+print(" ".join(a for i, a in sorted(address.items()) if state.get(i) in ("pending", "running")))
+PY
 }
 poweroff_left() {  # minutes left before the session's power-off deadline (MAX_MIN after DRIVER_T0), at least 20
   local left=$(( MAX_MIN - ($(date +%s) - DRIVER_T0) / 60 ))
@@ -367,6 +436,15 @@ push() {  # push IP REMOTE_DIR FILE...: copy files, retrying; 0 only if every fi
     [ "$want" = "$got" ] || { log "copy to $ip failed: $dir/$(basename "$f")"; return 1; }
   done
 }
+fetch() {  # fetch IP DIR FILE...: copy files from a machine's home, retrying; 0 only if scp copied them all
+  local ip=$1 dir=$2 f try src=""; shift 2
+  for f in "$@"; do src="$src ubuntu@$ip:$f"; done
+  for try in 1 2 3 4 5; do
+    $SCP -o ConnectTimeout=10 -o ServerAliveInterval=30 $src "$dir/" 2> /dev/null && return 0
+    [ $try = 5 ] || { allow_my_ip; sleep 10; }
+  done
+  return 1
+}
 replica_files() {  # replica_files IP: the files every replica machine runs (the start, pool_setup and
                    # each scale or fleet run copy the same list, so every machine runs the same versions)
   push "$1" . "$REPO"/experiments/coldstart.py "$REPO"/experiments/coldstart_breakdown.sh \
@@ -390,7 +468,7 @@ reservation_state() {  # reservation_state CR: active, expired, cancelled..., "g
 }
 
 # ---------------------------------------------------------------- start
-rm -f "$STATE"/up "$STATE"/*.done "$STATE"/*.failed "$KNOWN_HOSTS"
+rm -f "$STATE"/up "$STATE"/*.done "$STATE"/*.failed "$STATE"/addr_gpu* "$KNOWN_HOSTS"
 if ami_only_start; then
   # New machines come from the saved image, so gpu0 and gpu1 stay stopped: no wait for their
   # capacity, and gpu1's capacity reservation stays free for the new g6e machines.
@@ -628,6 +706,8 @@ ensure_pool() {  # ensure_pool N: make sure pool machine N (1 = gpu1) is running
       st=$(ec2_state ${!g})
       [ "$st" = running ] && break
       [ "$st" = stopped ] && [ $(( $(date +%s) - t_ok )) -gt 20 ] && break
+      # no answer: if the sign-in has ended, ten minutes of waiting would change nothing
+      [ -n "$st" ] || signed_in || { log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4; }
       sleep 5
     done
     case "$st" in
@@ -660,7 +740,9 @@ pool_ip() {  # pool_ip N: refresh IPN; EC2 can report no address for a moment af
   local g=G$1 ip=IP$1
   for _ in $(seq 1 30); do
     printf -v "IP$1" '%s' "$(address ${!g} PublicIpAddress)"
-    [[ ${!ip} =~ ^[0-9.]+$ ]] && return 0
+    # noted in a file: a background job (pool_prep) cannot hand the address to the session,
+    # whose cleanup needs it if AWS will no longer say where the machine is
+    [[ ${!ip} =~ ^[0-9.]+$ ]] && { echo "${!ip}" > "$STATE/addr_gpu$1"; return 0; }
     sleep 2
   done
   return 1
@@ -680,7 +762,8 @@ load_pool() {  # the pool: gpu1, then the machines in pool.txt (sets POOL_N and 
 }
 
 pool_prep() {  # pool_prep N stock|shipped: pool machine N's compile caches for a run, then stopped;
-  local g=G$1 ip=IP$1 rc=0  # 1 if the prep failed, 2 if the machine could not be started or reached
+  local g=G$1 ip=IP$1 rc=0  # 1 if the prep failed, 2 if the machine could not be started or reached,
+  rm -f "$STATE/addr_gpu$1"  # 4 if the AWS sign-in has ended. The address of an earlier start is void.
   if ! ensure_pool $1; then
     [ -e "$STATE/closing" ] && return 2  # cleanup stops it
     log "gpu$1 (${!g}) could not be started or reached"; rc=2
@@ -691,8 +774,22 @@ pool_prep() {  # pool_prep N stock|shipped: pool machine N's compile caches for 
     log "gpu$1: prep $2 failed"; rc=1
   fi
   # stopped whatever happened: the controller starts it, and refuses to begin if it is running
-  stop_each ${!g}
-  aws ec2 wait instance-stopped --region $R --instance-ids ${!g} 2> /dev/null || { log "gpu$1 did not stop"; [ $rc = 0 ] && rc=1; }
+  if ! stop_each ${!g}; then
+    # AWS refused the stop (an expired sign-in) or did not finish it. This job knows where the
+    # machine is, if this prep's start got that far: it is told itself to power off.
+    if [ -s "$STATE/addr_gpu$1" ]; then
+      log "gpu$1: AWS did not stop it; powering it off over SSH at $(cat "$STATE/addr_gpu$1")"
+      $SSH ubuntu@"$(cat "$STATE/addr_gpu$1")" 'sudo shutdown -h now' 2> /dev/null
+    fi
+    signed_in || return 4
+    log "gpu$1 did not stop"; [ $rc = 0 ] && rc=1
+    return $rc
+  fi
+  if aws ec2 wait instance-stopped --region $R --instance-ids ${!g} 2> /dev/null; then
+    rm -f "$STATE/addr_gpu$1"  # stopped: no machine is at that address any more
+  else
+    log "gpu$1 did not stop"; [ $rc = 0 ] && rc=1
+  fi
   return $rc
 }
 
@@ -1167,6 +1264,14 @@ phase_fresh() {
 
 # ------------------------------------------------ scale: real autoscaling
 AZURE_URL=https://github.com/Azure/AzurePublicDataset/releases/download/dataset-llm-2024/AzureLLMInferenceTrace_code_1week.csv
+gpu0_armed() {  # gpu0_armed MINUTES: gpu0 answers, and its power-off is set that far ahead; 1 if it
+  local n       # does not answer in five tries a minute apart
+  for n in 1 2 3 4 5; do
+    $SSH ubuntu@$IP0 "sudo shutdown -h +$1 > /dev/null 2>&1; true" 2> /dev/null && return 0
+    [ $n = 5 ] || sleep 60
+  done
+  return 1
+}
 healthy0() {  # wait up to $1 seconds for replica 0's /health
   local i
   for i in $(seq 1 "$(( $1 / 5 ))"); do
@@ -1176,28 +1281,112 @@ healthy0() {  # wait up to $1 seconds for replica 0's /health
   return 1
 }
 
-lead_s() {  # lead_s DIR START: the predictive rule's look-ahead in seconds (see the top)
-  local v
-  case $2 in stock) v=${SCALE_LEAD_STOCK:-} ;; best) v=${SCALE_LEAD_BEST:-} ;; esac
-  [ -n "$v" ] && { echo "$v"; return 0; }
+lead_s() {  # lead_s DIR START: the predictive rule's look-ahead in seconds (see the top), then
+  local v var number='^[0-9]+(\.[0-9]+)?$'  # where it comes from; 1 and the reason if it has none
+  # SCALE_LEAD_STOCK and SCALE_LEAD_BEST come first, so that the order of the runs does not matter.
+  case $2 in stock) var=SCALE_LEAD_STOCK ;; best) var=SCALE_LEAD_BEST ;; *) echo "START must be stock or best"; return 1 ;; esac
+  v=${!var:-}
+  if [ -n "$v" ]; then
+    [[ $v =~ $number ]] || { echo "$var must be a number of seconds, not '$v'"; return 1; }
+    echo "$v $var"; return 0
+  fi
   python3 - "$1" "$2" <<'PY'
-import glob
 import json
 import os
+import re
 import sys
 
 d, start = sys.argv[1:]
-after = []
-for f in sorted(glob.glob(f"{d}/threshold_{start}_*.jsonl")):
-    if os.path.exists(f[: -len(".jsonl")] + ".done"):
-        after += [e["after_s"] for e in map(json.loads, open(f)) if e.get("event") == "added"]
-print(round(sum(after) / len(after)) if after else {"stock": 450, "best": 150}[start])
+# Finished threshold runs with this start, at any settings (threshold-q2_best_1 too).
+run = re.compile(rf"^threshold(-[a-z0-9.+]+)?_{start}_\d+$")
+after, used = [], []
+for f in sorted(os.listdir(d)):
+    name, ext = os.path.splitext(f)
+    if ext == ".jsonl" and run.match(name) and os.path.exists(os.path.join(d, name + ".done")):
+        got = [e["after_s"] for e in map(json.loads, open(os.path.join(d, f)))
+               if e.get("event") == "added"]
+        after += got
+        used += [name] if got else []
+if after:
+    print(round(sum(after) / len(after)),
+          f"the mean of {len(after)} start(s) in {', '.join(used)}")
+else:
+    print({"stock": 450, "best": 150}[start],
+          f"the default (no finished threshold run with the {start} start added a replica)")
+PY
+}
+
+# A run's rule can carry a variant, RULE-VARIANT: other settings for the rule, one or more
+# joined by '+', each a letter and a number (predictive-h1.0, threshold-q2+d120).
+#   letter  rule        controller flag    what it sets (the default)
+#   h       predictive  --headroom         capacity kept above the forecast load (1.2)
+#   r       predictive  --per-replica-rps  requests/s one replica is counted for (SCALE_RPS, or 3.5)
+#   q       threshold   --queue-hi         waiting requests per replica that start a replica (5)
+#   c       threshold   --cooldown-out     seconds between two scale-outs (60)
+#   d       threshold   --stable-in        seconds a lower target must hold before a replica
+#           predictive  --scale-in-delay   is removed (300)
+# h, r and q take a number (1, 1.25); c and d take whole seconds.
+variant_args() {  # variant_args RULE VARIANT: the controller's flags; 1 and the reason if it is not valid
+  local rule=$1 left=$2 s code val flag seen="" out="" number='^[0-9]+(\.[0-9]+)?$'
+  [ -n "$left" ] || { echo "there is nothing after the '-'"; return 1; }
+  while [ -n "$left" ]; do
+    s=${left%%+*}
+    case $left in
+      *+) echo "there is nothing after the last '+'"; return 1 ;;
+      *+*) left=${left#*+} ;;
+      *) left="" ;;
+    esac
+    code=${s:0:1}; val=${s:1}
+    case "$rule:$code" in
+      predictive:h) flag=--headroom ;;
+      predictive:r) flag=--per-replica-rps ;;
+      threshold:q) flag=--queue-hi ;;
+      threshold:c) flag=--cooldown-out ;;
+      threshold:d) flag=--stable-in ;;
+      predictive:d) flag=--scale-in-delay ;;
+      *:[hrqcd]) echo "setting '$s' does not apply to the rule $rule"; return 1 ;;
+      *) echo "unknown setting '$s' (h, r, q, c or d, then a number)"; return 1 ;;
+    esac
+    case $code in
+      c | d) [[ $val =~ ^[0-9]+$ ]] || { echo "setting '$s' needs whole seconds, as in ${code}120"; return 1; } ;;
+      *) [[ $val =~ $number ]] || { echo "setting '$s' needs a number, as in ${code}1.5"; return 1; } ;;
+    esac
+    # the predictive rule divides by r, and h 0 would ask for no replica at all
+    case $code in h | r) [[ $val =~ [1-9] ]] || { echo "setting '$s' must be above 0"; return 1; } ;; esac
+    case $seen in *$code*) echo "setting '$code' is given twice"; return 1 ;; esac
+    seen=$seen$code; out="$out${out:+ }$flag $val"
+  done
+  echo "$out"
+}
+
+arrivals_match() {  # arrivals_match FILE HOURS PEAK: 1 and the reason if the folder's arrivals were made
+  [ -s "$1" ] || return 0  # with other settings than this session's (FILE is their arrivals.json)
+  python3 - "$1" "$2" "$3" "${SCALE_START:-}" <<'PY'
+import json
+import sys
+
+path, hours, peak, start = sys.argv[1:]
+try:
+    made = json.load(open(path))
+    other = []
+    if "hours" in made and abs(float(made["hours"]) - float(hours)) > 1e-9:
+        other.append(f"{made['hours']:g} hours, not SCALE_HOURS {hours}")
+    if "target_peak_rps_5min" in made and abs(float(made["target_peak_rps_5min"]) - float(peak)) > 1e-9:
+        other.append(f"a peak of {made['target_peak_rps_5min']:g} requests/s, not {peak}")
+    if start and "window_start_utc" in made and made["window_start_utc"] != start:
+        other.append(f"a window from '{made['window_start_utc']}', not SCALE_START '{start}'")
+except (ValueError, TypeError):
+    sys.exit(0)  # not readable: nothing to compare
+if other:
+    print("its arrivals were made for " + ", ".join(other))
+    sys.exit(1)
 PY
 }
 
 autoscale_runs() {  # autoscale_runs DIR PEAK RUNS POOL: real autoscaling runs over pool machines POOL (indices)
   local d=$1 peak=$2 runs=$3 pool=$4 hours=${SCALE_HOURS:-3} tag spec rule cond rep name args launcher prep ctl rc bad=0 i lead="" mbps f
-  local n g slow npool=0 inst="" allow="" p prc unreach auth
+  local n g slow npool=0 inst="" allow="" p prc unreach auth vargs k from pat run_min gone
+  local why unread round rounds=${POOL_ROUNDS:-4} prep_min=45 copied at made
   # How long to wait for the controller's initial fleet. Its own budget for a machine is up to 10
   # minutes for one still stopping, then 40 start tries 30 s apart while AWS has no capacity (20
   # minutes), 10 minutes to "running", 10 minutes for SSH and 30 minutes for vLLM: 80 minutes
@@ -1206,6 +1395,9 @@ autoscale_runs() {  # autoscale_runs DIR PEAK RUNS POOL: real autoscaling runs o
   # fleet did not start, and stops what it started.
   local ready_min=90
   tag=$(basename "$d")
+  if [ -n "${SCALE_UNTIL:-}" ] && ! [[ $SCALE_UNTIL =~ ^[0-9]+$ ]]; then
+    log "$tag: SCALE_UNTIL must be seconds since 1970 (as date +%s prints), not '$SCALE_UNTIL'; no runs"; return 1
+  fi
   for n in $pool; do
     g=G$n; npool=$((npool + 1)); inst="$inst --instance ${!g}=vllm-$n"; allow="$allow${allow:+,}${!g}"
   done
@@ -1217,57 +1409,131 @@ autoscale_runs() {  # autoscale_runs DIR PEAK RUNS POOL: real autoscaling runs o
     log "$tag: $($SSH ubuntu@$IP0 "~/vllm-env/bin/python traces.py azure azure_code_1week.csv --hours $hours ${SCALE_START:+--start '$SCALE_START'} --peak $peak --seed 1 --out arrivals.txt --meta arrivals.json" 2>&1 | tail -1)"
     $SCP ubuntu@$IP0:arrivals.txt ubuntu@$IP0:arrivals.json "$d/" || return 1
   else
+    # The same arrivals for every run of a folder: with another SCALE_HOURS, peak or SCALE_START
+    # the old ones would be replayed in silence, and the controller would run for the new length.
+    why=$(arrivals_match "$d/arrivals.json" "$hours" "$peak") \
+      || { log "$tag: $why. Use another SCALE_DIR, or those settings; no runs"; return 1; }
     push $IP0 . "$d/arrivals.txt" || return 1
   fi
+  # The longest a run can last, in minutes: replica 0's start (10), the wait for the initial
+  # fleet, the run and its 5 minutes more, the controller's shutdown (7), up to 30 minutes for
+  # the load generator, and 8 to spare.
+  run_min=$(python3 -c "import math; print(math.ceil($hours * 60) + $ready_min + 60)")
   for spec in $runs; do
-    # rule:cond, or rule:cond:repeat (default SCALE_REP, or 1)
+    # rule:cond, or rule:cond:repeat (default SCALE_REP, or 1); rule may be rule-variant
     IFS=: read -r rule cond rep <<< "$spec"; name=${rule}_${cond}_${rep:-${SCALE_REP:-1}}
+    lead=""; vargs=""
     if [ -f "$d/$name.done" ]; then log "$name: already done"; continue; fi
+    if [ -e "$d/$name.uncollected" ]; then
+      # An earlier session ran it to its end but could not copy its request file from gpu0,
+      # where it stays until a run of this name starts again: copy it now instead. Every
+      # folder's run of this name writes that same file, so it is this run's only if it was
+      # last written (the load generator's end) before the marker was, whose time the marker
+      # holds. A file that is gone, newer or not read is not copied: the run is made again.
+      at=$(cat "$d/$name.uncollected"); rm -f "$d/$name.uncollected"
+      made=$($SSH ubuntu@$IP0 "stat -c %Y ~/scale_$name.csv" 2> /dev/null | tail -1)
+      if ! [[ $at =~ ^[0-9]+$ && $made =~ ^[0-9]+$ ]] || [ "$made" -gt "$at" ]; then
+        log "$name: the request file on gpu0 is not the one this run left there (it is gone, or another folder's run of this name has started since); running it again"
+      elif fetch $IP0 "$d" scale_$name.csv scale_$name.summary && [ -s "$d/scale_$name.csv" ]; then
+        touch "$d/$name.done"; log "$name: its request file was still on gpu0 and is copied now; done"; continue
+      else
+        log "$name: its request file could not be copied from gpu0; running it again"
+      fi
+    fi
     # SCALE_UNTIL (seconds since 1970): start no run that could end after it, for example
-    # when the AWS sign-in ends. Longest run: the same pieces as gpu0's power-off below.
-    if [ -n "${SCALE_UNTIL:-}" ] && [ $(( $(date +%s) + $(python3 -c "import math; print(math.ceil($hours * 60) + $ready_min + 60)") * 60 )) -gt "$SCALE_UNTIL" ]; then
+    # when the AWS sign-in ends. The pool's preparation (prep_min) comes before the run.
+    if [ -n "${SCALE_UNTIL:-}" ] && [ $(( $(date +%s) + (prep_min + run_min) * 60 )) -gt "$SCALE_UNTIL" ]; then
       log "$name: skipped, it would end after SCALE_UNTIL"; bad=1; continue
     fi
     case $cond in stock) prep=stock; launcher="./start_stock.sh $VLLM_EXTRA --language-model-only" ;;
                   best) prep=shipped; launcher="./start_best.sh $VLLM_EXTRA --language-model-only" ;;
                   *) log "$name: START must be stock or best"; bad=1; continue ;; esac
+    case $rule in *-*)  # rule-variant: the variant's settings as controller flags (variant_args)
+      vargs=$(variant_args "${rule%%-*}" "${rule#*-}") || { log "$name: skipped, $vargs"; bad=1; continue; }
+      rule=${rule%%-*} ;;
+    esac
     case $rule in
-      static1) args="--rule static --static 1" ;;
-      static2) args="--rule static --static 2 --initial 2" ;;
-      static4) args="--rule static --static 4 --initial 4" ;;
+      static[1-9] | static[1-9][0-9])  # a fixed fleet of K replicas: replica 0 and K-1 pool machines
+        k=${rule#static}
+        [ $((k - 1)) -le $npool ] || { log "$name: needs $((k - 1)) pool machines, the pool has $npool; skipped"; bad=1; continue; }
+        args="--rule static --static $k"; [ "$k" = 1 ] || args="$args --initial $k" ;;
       threshold) args="--rule threshold" ;;
-      predictive) lead=$(lead_s "$d" "$cond") || { log "$name: no look-ahead"; bad=1; continue; }
-                  args="--rule predictive --per-replica-rps ${SCALE_RPS:-3.5} --startup-s $lead" ;;
+      predictive)
+        lead=$(lead_s "$d" "$cond") || { log "$name: no look-ahead${lead:+ ($lead)}"; bad=1; continue; }
+        from=${lead#* }; lead=${lead%% *}
+        case " $vargs " in
+          *" --per-replica-rps "*) args="--rule predictive --startup-s $lead" ;;  # the variant's r, not SCALE_RPS
+          *) args="--rule predictive --per-replica-rps ${SCALE_RPS:-3.5} --startup-s $lead" ;;
+        esac ;;
       *) log "$name: unknown rule"; bad=1; continue ;;
     esac
-    case $rule in static*)  # a fixed fleet of K replicas: replica 0 and K-1 pool machines
-      [ $(( ${rule#static} - 1 )) -le $npool ] || { log "$name: needs $(( ${rule#static} - 1 )) pool machines, the pool has $npool; skipped"; bad=1; continue; } ;;
-    esac
-    slow=""
-    for n in $pool; do g=G$n; mbps=$(disk_mbps ${!g}); [ "$mbps" = 125 ] || slow="$slow gpu$n at ${mbps:-an unknown speed}"; done
-    [ -z "$slow" ] || { log "$name: a pool disk is not at 125 MiB/s:$slow; skipped"; bad=1; continue; }
+    args="$args${vargs:+ $vargs}"
+    # Each pool machine powers itself off 330 minutes after the controller starts it (its
+    # --poweroff-min): a longer run needs a later power-off, or it would lose its machines.
+    [ "$run_min" -le 330 ] || args="$args --poweroff-min $run_min"
+    # No answer about a disk is not a slow disk. It is what an expired sign-in looks like
+    # here (say so, and stop), or the network for a moment: wait and ask again, 30 times.
+    for i in $(seq 1 30); do
+      slow=""; unread=""
+      for n in $pool; do
+        g=G$n; mbps=$(disk_mbps ${!g})
+        if [ -z "$mbps" ]; then unread="$unread gpu$n"; elif [ "$mbps" != 125 ]; then slow="$slow gpu$n at $mbps"; fi
+      done
+      [ -n "$unread" ] || break
+      signed_in || { log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4; }
+      [ $i = 1 ] && log "$name: AWS did not answer about the disk of$unread; asking again, for up to half an hour"
+      [ $i = 30 ] || sleep 60
+    done
+    if [ -n "$unread" ]; then log "$name: AWS did not answer about the disk of$unread; skipped"; bad=1; continue; fi
+    if [ -n "$slow" ]; then log "$name: a pool disk is not at 125 MiB/s:$slow; skipped"; bad=1; continue; fi
     for f in "$d/$name.jsonl" "$d/boot_$name" "$d/scale_$name.csv" "$d/scale_$name.summary"; do
       [ -e "$f" ] && mv "$f" "$f.attempt_$(date +%H%M%S)"
     done
-    log "$name: preparing${lead:+ (look-ahead $lead s)}"; lead=""
-    # Every pool machine, in parallel: compile caches for the condition, then stopped; the
-    # controller starts them. Each is remembered first, so that cleanup stops it, and so is
-    # each job, so that cleanup can end it.
-    PREP_PIDS=""
-    for n in $pool; do g=G$n; pool_touch "${!g}"; pool_prep $n $prep & PREP_PIDS="$PREP_PIDS $!"; done
-    unreach=0; prc=0; auth=0
-    for p in $PREP_PIDS; do wait $p; case $? in 0) ;; 2) unreach=1 ;; 4) auth=1 ;; *) prc=1 ;; esac; done
-    PREP_PIDS=""
-    [ $auth = 0 ] || { log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4; }
+    log "$name: preparing${lead:+ (look-ahead $lead s: $from)}"
+    round=1
+    while :; do
+      # gpu0 first. If it is gone (its own power-off, after runs that were skipped), every
+      # run would prepare the pool and then wait for replica 0 in vain: no more runs then.
+      # Its power-off also moves on here, so that waiting for the pool cannot run it out.
+      gpu0_armed "$((prep_min + run_min))" || { log "$tag: gpu0 does not answer; no more runs in this phase"; return 1; }
+      # Every pool machine, in parallel: compile caches for the condition, then stopped; the
+      # controller starts them. Each is remembered first, so that cleanup stops it, and so is
+      # each job, so that cleanup can end it.
+      PREP_PIDS=""
+      for n in $pool; do g=G$n; pool_touch "${!g}"; pool_prep $n $prep & PREP_PIDS="$PREP_PIDS $!"; done
+      unreach=0; prc=0; auth=0
+      for p in $PREP_PIDS; do wait $p; case $? in 0) ;; 2) unreach=1 ;; 4) auth=1 ;; *) prc=1 ;; esac; done
+      PREP_PIDS=""
+      # the preps stopped every pool machine: what the last controller's log says of them is void
+      CTL_LOG=""
+      [ $auth = 0 ] || { log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4; }
+      [ $unreach = 1 ] || break
+      # A machine that found no capacity (20 tries) or could not be reached. The same would
+      # happen to the next run, which needs the same machines: wait, and prepare this one
+      # again, POOL_ROUNDS times in all (default 4), while SCALE_UNTIL allows.
+      signed_in || { log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4; }
+      [ $round -lt "$rounds" ] || break
+      if [ -n "${SCALE_UNTIL:-}" ] && [ $(( $(date +%s) + (prep_min + run_min) * 60 + 300 )) -gt "$SCALE_UNTIL" ]; then break; fi
+      round=$((round + 1))
+      log "$name: a pool machine could not be started or reached; preparing again in 5 minutes (try $round of $rounds)"
+      sleep 300
+    done
     # only this run is skipped: the machine may start again for the next one
-    [ $unreach = 0 ] || { log "$name: skipped, a pool machine could not be started or reached"; bad=1; continue; }
-    [ $prc = 0 ] || { log "$name: skipped, the prep failed on a pool machine"; bad=1; continue; }
+    if [ $unreach = 1 ] || [ $prc = 1 ]; then
+      # a sign-in that ended during the prep looks the same: say so, and stop
+      signed_in || { log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4; }
+      [ $unreach = 0 ] || { log "$name: skipped, a pool machine could not be started or reached"; bad=1; continue; }
+      log "$name: skipped, the prep failed on a pool machine"; bad=1; continue
+    fi
     # gpu0: a fresh replica 0 and the router over replica 0 only. It powers itself off if this
-    # laptop disappears for longer than the run can last: replica 0's start (10 minutes), the
-    # wait for the initial fleet, the run and its 5 minutes more, the controller's shutdown (7),
-    # up to 30 minutes for the load generator, and 8 to spare.
-    $SSH ubuntu@$IP0 "sudo shutdown -h +$(python3 -c "import math; print(math.ceil($hours * 60) + $ready_min + 60)") > /dev/null 2>&1; tmux kill-session -t cs 2>/dev/null; rm -f ~/scale_$name.csv ~/scale_$name.summary; docker rm -f epp envoy > /dev/null 2>&1; $(vllm_cmd) --language-model-only"
-    healthy0 600 || { log "$name: replica 0 did not become healthy"; bad=1; continue; }
+    # laptop disappears for longer than the run can last (run_min, above). A load generator
+    # left by an earlier run (its controller died) is ended: this run must carry its own load only.
+    $SSH ubuntu@$IP0 "sudo shutdown -h +$run_min > /dev/null 2>&1; tmux kill-session -t cs 2>/dev/null; pkill -f '[l]oadgen.py'; rm -f ~/scale_$name.csv ~/scale_$name.summary; docker rm -f epp envoy > /dev/null 2>&1; $(vllm_cmd) --language-model-only"
+    if ! healthy0 600; then
+      log "$name: replica 0 did not become healthy"; bad=1
+      gpu0_armed "$run_min" || { log "$tag: gpu0 does not answer; no more runs in this phase"; return 1; }
+      continue
+    fi
     $SSH ubuntu@$IP0 "cd llmd && ENDPOINTS=endpoints_one.yaml ./start_router.sh" > "$d/router_$name.log" 2>&1 \
       || { log "$name: the router did not start"; bad=1; continue; }
     rm -f "$d/$name.ready"
@@ -1279,7 +1545,7 @@ autoscale_runs() {  # autoscale_runs DIR PEAK RUNS POOL: real autoscaling runs o
         --launcher "$launcher" --known-hosts "$KNOWN_HOSTS" --key "$KEY" --region $R \
         --log "$d/$name.jsonl" --boot-dir "$d/boot_$name" --ready-file "$d/$name.ready" \
         --duration "$(python3 -c "print(int($hours * 3600 + 300))")" --quiet) > "$d/$name.controller.out" 2>&1 &
-    ctl=$!; CTL_PID=$ctl
+    ctl=$!; CTL_PID=$ctl; CTL_LOG=$d/$name.jsonl
     for i in $(seq 1 $((ready_min * 12))); do [ -f "$d/$name.ready" ] && break; kill -0 $ctl 2> /dev/null || break; sleep 5; done
     if [ ! -f "$d/$name.ready" ]; then
       log "$name: the initial fleet did not start; see $name.controller.out"
@@ -1289,12 +1555,49 @@ autoscale_runs() {  # autoscale_runs DIR PEAK RUNS POOL: real autoscaling runs o
     log "$name: load starts ($(wc -l < "$d/arrivals.txt" | tr -d ' ') requests over $hours h)"
     $SSH ubuntu@$IP0 "nohup ~/vllm-env/bin/python ~/loadgen.py --url http://127.0.0.1:8081 --model Qwen/Qwen3.5-9B --arrivals ~/arrivals.txt --sharing 0.5 --prompt-words 3000 --max-tokens 64 --seed 7 --out ~/scale_$name.csv > ~/scale_$name.summary 2>&1 < /dev/null &"
     wait $ctl; rc=$?; CTL_PID=""
-    for i in $(seq 1 120); do $SSH ubuntu@$IP0 "pgrep -f '[s]cale_$name.csv' > /dev/null" || break; sleep 15; done
-    $SCP ubuntu@$IP0:scale_$name.csv ubuntu@$IP0:scale_$name.summary "$d/" 2> /dev/null
+    # A controller that failed because the AWS sign-in ended could not stop its machines, and
+    # no later run can start any: end the session here. cleanup powers the machines off over
+    # SSH, at the addresses in the controller's log.
+    if [ $rc != 0 ] && ! signed_in; then
+      log "$name: controller exit $rc"; log "AWS SIGN-IN EXPIRED: run 'aws login'"; exit 4
+    fi
+    # pgrep reads a regular expression: a variant's '.' and '+' are meant as themselves
+    pat=$(printf '%s' "$name" | sed 's/[.+]/\\&/g')
+    gone=0
+    if [ $rc != 0 ]; then
+      # The run is void, and a load generator whose controller ended early has arrivals left
+      # for hours: no later run may carry them, and nothing is gained by waiting for it.
+      log "$name: the controller failed (exit $rc); ending its load generator, if it still runs"
+      $SSH ubuntu@$IP0 "pkill -f '[s]cale_$pat.csv'"
+    else
+      for i in $(seq 1 120); do
+        $SSH ubuntu@$IP0 "pgrep -f '[s]cale_$pat.csv' > /dev/null"
+        # 255: no connection, which says nothing about the load generator
+        case $? in 0 | 255) ;; *) gone=1; break ;; esac
+        sleep 15
+      done
+      if [ $gone = 0 ]; then
+        log "$name: the load generator was still running 30 minutes after the controller ended; ended it"
+        $SSH ubuntu@$IP0 "pkill -f '[s]cale_$pat.csv'"
+      fi
+    fi
+    copied=1
+    fetch $IP0 "$d" scale_$name.csv scale_$name.summary || copied=0
     flashinfer_ok "$d" "$name" 1 || log "$name: replica 0 ran without FlashInfer"
     (cd "$REPO" && python3 -m experiments.controller summary "$d/$name.jsonl") > "$d/$name.summary.json" 2>&1
     log "$name: controller exit $rc; $(tail -c 300 "$d/scale_$name.summary" 2> /dev/null)"
-    [ $rc = 0 ] && [ -s "$d/scale_$name.csv" ] && touch "$d/$name.done" || bad=1
+    if [ $rc = 0 ] && [ $copied = 1 ] && [ -s "$d/scale_$name.csv" ]; then
+      touch "$d/$name.done"
+    else
+      bad=1
+      if [ $rc = 0 ] && [ $gone = 1 ] && [ $copied = 0 ]; then
+        # The run ended well and its request file may still be on gpu0, where the next start
+        # of this run would delete it: the next session copies it first (the check above).
+        # The marker holds the time now, which is after the file was written.
+        log "$name: scale_$name.csv could not be copied from gpu0; it is left there, and the next session tries again before it repeats the run"
+        date +%s > "$d/$name.uncollected"
+      fi
+    fi
   done
   return $bad
 }

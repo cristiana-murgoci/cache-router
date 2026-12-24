@@ -129,6 +129,9 @@ class Guard:
         self.max_running = max_running
         self.started: set[str] = set()  # started here and not stopped since
         self.starting: set[str] = set()  # a start request is in flight
+        # when each machine's last start request that EC2 may have accepted came back
+        # (time.monotonic): for a moment after it, EC2's reads can still say "stopped"
+        self.start_at: dict[str, float] = {}
 
     def _check(self, instance_id: str) -> None:
         if instance_id not in self.allow:
@@ -142,12 +145,16 @@ class Guard:
         # Recorded before the call: if the call times out, the machine may be starting.
         self.started.add(instance_id)
         self.starting.add(instance_id)
+        refused = False
         try:
             self.inner.start(instance_id)
         except (CapacityError, AuthError):
             self.started.discard(instance_id)  # it certainly did not start
+            refused = True
             raise
         finally:
+            if not refused:
+                self.start_at[instance_id] = time.monotonic()
             self.starting.discard(instance_id)
 
     def stop(self, instance_id: str) -> None:
@@ -204,6 +211,11 @@ class Host(Protocol):
 
     def endpoint(self, inst: Instance) -> tuple[str, int]:
         """Address and port the router (llm-d's EPP) uses for this replica."""
+        ...
+
+    async def power_off(self, inst: Instance) -> bool:
+        """Tell the machine itself to power off, for when the cloud refuses to stop it
+        (an expired sign-in). True if it is known to have taken the order."""
         ...
 
 
@@ -413,3 +425,18 @@ class SshHost:
         if not inst.private_ip:
             raise CloudError(f"{inst.id} has no private address")
         return inst.private_ip, self.port
+
+    async def power_off(self, inst: Instance, tries: int = 3, pause_s: float = 5.0) -> bool:
+        """`sudo shutdown -h now` over SSH, tried a few times as in `open`. The machines'
+        shutdown behaviour is "stop", so this stops the instance without an AWS call.
+        True if ssh reported success. A session that the shutdown itself cut reports
+        none, so False does not prove that the machine is still up."""
+        addr = self.address(inst)
+        for i in range(tries):
+            rc, _ = await self.ssh.run(addr, "sudo shutdown -h now", timeout_s=30.0,
+                                       connect_timeout_s=10)
+            if rc == 0:
+                return True
+            if i < tries - 1:
+                await asyncio.sleep(pause_s)
+        return False

@@ -127,6 +127,25 @@ ALLOW_IP=1 PHASES=scale SCALE_HOURS=1 SCALE_START="2024-05-14 13:00" \
   SCALE_DIR=autoscale_1h experiments/llmd/gpu_night.sh                      # autoscaling
 ```
 
+The larger fleet (phases `pool_setup`, then `fleet`) runs each rule at several
+settings and with both starts, for a curve of cost against late requests. A
+rule's variant is written after it: `predictive-h1.0` is the predictive rule
+with headroom 1.0, `threshold-q2` the threshold rule that scales out above 2
+waiting requests per replica, and `static3` a fixed fleet of three. The
+letters are listed in `experiments/GPU_RUN.md`.
+
+```bash
+ALLOW_IP=1 PHASES=fleet SCALE_LEAD_STOCK=391 SCALE_LEAD_BEST=236 \
+  FLEET_RUNS="static2:best static3:best static4:best threshold:stock threshold:best \
+    threshold-q2:stock threshold-q2:best predictive-h1.0:stock predictive-h1.0:best \
+    predictive-h1.4:stock predictive-h1.4:best" experiments/llmd/gpu_night.sh
+python3 -m experiments.analyze_autoscale_real --dir results/autoscale_fleet
+```
+
+These runs take about a day and a half, longer than an `aws login` sign-in
+lasts: use the limited key (`AWS_PROFILE`). `experiments/GPU_RUN.md` also has
+a short run to check a scale-in on the real router first.
+
 The driver runs one session at a time, stops every machine it started when it
 ends, whatever happened, and each machine also powers itself off after a time
 limit. No credentials are stored in this repository.

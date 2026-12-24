@@ -40,22 +40,37 @@ then add the replica to llm-d's endpoints file by writing a temporary file and
 renaming it over the old one; the EPP reloads it. experiments/boot_timer.py
 does all of this and also times a first token. Removing a replica: take it out
 of the endpoints file, wait until it holds no request (waiting + running = 0
-twice in a row, or --drain-timeout), then stop the machine. A machine removed
-while it is still starting is stopped at once.
+twice in a row) and has been sent none for --drain-quiet seconds (or until
+--drain-timeout), then stop the machine. If the file cannot be written, or if
+requests still reach the replica when --drain-timeout is over, the machine is
+not stopped: the replica stays in service and the rule decides again. While
+its /metrics cannot be read the wait goes on, to --drain-timeout; the machine
+is then stopped, with `empty` unknown (null) in the log. From the decision
+until then the replica counts as draining, although the router may still use
+it. A machine removed while it is still starting is stopped at once. A
+machine counts as stopped only once EC2 has accepted a stop request for it
+and, for 20 s after a start, has also reported it stopping.
 
 Safety: only instances in --allow are ever started or stopped, and never more
 than --max-instances at once. Each started machine powers itself off after
 --poweroff-min minutes. Every machine this controller started is stopped when
-it exits: at the end, on Ctrl-C, SIGTERM or SIGHUP, or after an error. It
-refuses to begin if a machine it manages is already running.
+it exits: at the end, on Ctrl-C, SIGTERM or SIGHUP, or after an error. A
+machine AWS then refuses to stop (an expired sign-in) is told over SSH to
+power itself off. It refuses to begin if a machine it manages is already
+running.
 
 The log (--log) has one JSON object per line, each with the wall-clock time
 `t` and `rel`, seconds since the controller started. Events: config,
 ec2_state (every state change seen), ec2_call (stop requests; starts are in
 boot), tick (the view, the rule's answer and the action), boot (each
 milestone of a start), boot_done, added, endpoints (each rewrite), drain,
-drained, stop, removed, shutdown, stop_all, end, summary. `summary` turns the
-ec2_state events into running time per machine, which is what EC2 bills.
+drained (with `arrived`, the requests that reached the replica after it left
+the endpoints file), kept (a removal given up, and `why`: that file could not
+be written, or requests were still being sent to the replica), stop, removed,
+error (what failed; also a start, drain or stop that ended with an error
+nobody expected), shutdown, stop_all, power_off, end, summary.
+`summary` turns the ec2_state events into running time per machine, which is
+what EC2 bills.
 """
 
 from __future__ import annotations
@@ -65,6 +80,7 @@ import asyncio
 import atexit
 import dataclasses
 import functools
+import http.client
 import json
 import math
 import os
@@ -75,7 +91,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, TextIO
@@ -164,8 +180,8 @@ async def scrape(base: str, timeout_s: float = 5.0) -> Sample | None:
 
     try:
         text = await asyncio.to_thread(get)
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+        return None  # HTTPException: an answer cut short (IncompleteRead), which is no OSError
     return Sample.of(time.monotonic(), parse_metrics(text))
 
 
@@ -349,6 +365,7 @@ class Replica:
     address: tuple[str, int] | None = None  # what llm-d's endpoints file lists
     tunnel: Tunnel | None = None
     ec2: str = "unknown"  # the last EC2 state seen
+    where: Instance | None = None  # as EC2 last reported it running: its addresses
     last: Sample | None = None
     decided_at: float = 0.0  # seconds since the controller started
     ready_at: float = 0.0
@@ -371,7 +388,12 @@ class Settings:
     duration_s: float | None = None  # stop after this long (after the initial fleet is up)
     drain_grace_s: float = 5.0  # time for the EPP to reload the file before checking
     drain_poll_s: float = 1.0
+    drain_quiet_s: float = 10.0  # a drained replica has been sent no request for this long
     drain_timeout_s: float = 600.0
+    router_wait_s: float = 120.0  # how long a removal tries to write the endpoints file
+    stop_retry_s: float = 2.0  # between tries of one stop request
+    stop_again_s: float = 5.0  # before a stop is sent again to a machine not stopping
+    start_grace_s: float = 20.0  # after a start, EC2's reads can still say "stopped" this long
     ec2_poll_s: float = 15.0  # how often serving machines' EC2 state is checked
     boot_poll_s: float = 1.0  # ... and machines being started or stopped
     boot_timeout_s: float = 1800.0
@@ -408,6 +430,7 @@ class Controller:
         self.fatal: str | None = None
         self._stop = asyncio.Event()
         self._hurry = False
+        self._closing = False  # _shutdown has begun: nothing is started or stopped by a task
         self._ep_lock = asyncio.Lock()
         self._ep_text: str | None = None
         self._last_tick: float | None = None
@@ -482,6 +505,12 @@ class Controller:
                 break
             next_tick += period
             await self._tick()
+            # A tick held up for longer than a period (llm-d's file could not be written,
+            # say): the ticks missed meanwhile are dropped. Run back to back, each would
+            # measure a few milliseconds and put a rate of 0 into the rule's history.
+            late = loop.time() - next_tick
+            if late >= 0:
+                next_tick += (math.floor(late / period) + 1) * period
         return 4 if self.fatal else 0
 
     async def _check_pool(self) -> None:
@@ -535,10 +564,23 @@ class Controller:
     # ---- each tick
 
     async def _tick(self) -> None:
-        now = self.now()
         await self._write_endpoints()  # no-op unless an earlier write failed
+        # The clock is read after that write, which can wait a long time for the router
+        # (behind a removal that is trying to write the same file, too). The requests
+        # counted below arrived until now: divided by the time to an earlier `now`, they
+        # would look like a burst, and the rule would start machines for it.
+        now = self.now()
         active = [r for r in self.replicas if r.phase == ACTIVE]
+        # The whole fleet as it is now, before the reads below. A replica that starts
+        # serving while they run was not active here; counted after them it would not be
+        # starting either, and the rule would see one replica too few and start another.
+        starting = sum(r.phase == STARTING for r in self.pool)
+        emptying = [r for r in self.pool if r.phase == DRAINING]
         samples = await asyncio.gather(*(self._scrape(r) for r in active))
+        # The same for a replica whose removal was given up while they ran (`kept`): it
+        # serves again, was not read, and counts as one about to serve.
+        back = sum(r.phase == ACTIVE for r in emptying)
+        starting, draining = starting + back, len(emptying) - back
         waiting: list[float] = []
         busy: list[float] = []
         arrivals = 0.0
@@ -574,8 +616,8 @@ class Controller:
         view = FleetView(
             now=now,
             active=len(active),
-            starting=sum(r.phase == STARTING for r in self.pool),
-            draining=sum(r.phase == DRAINING for r in self.pool),
+            starting=starting,
+            draining=draining,
             waiting_per_active=sum(waiting) / len(waiting) if waiting else math.inf,
             global_waiting=0,
             busy_fraction=sum(busy) / len(busy) if busy else 1.0,
@@ -636,7 +678,34 @@ class Controller:
         r.boots += 1
         self.ever_started.add(r.instance_id)
         self.log("decision", action="start", replica=r.name, instance=r.instance_id)
-        r.boot_task = asyncio.create_task(self._boot(r, decided_epoch))
+        r.boot_task = self._spawn(r, "boot", self._boot(r, decided_epoch))
+
+    def _spawn(self, r: Replica, what: str,
+               work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        """Run a replica's start ("boot"), its "drain" or its "stop" as a task. One that
+        ends with an error nobody expected must not pass in silence, with the replica left
+        starting or draining for the rest of the run: see _ended."""
+        t = asyncio.create_task(work)
+        t.add_done_callback(functools.partial(self._ended, r, what))
+        return t
+
+    def _ended(self, r: Replica, what: str, t: asyncio.Task[None]) -> None:
+        if t.cancelled() or t.exception() is None:
+            return
+        e = t.exception()
+        why = f"{type(e).__name__}: {e}"[:300]
+        self.log("error", what=what, replica=r.name, instance=r.instance_id, message=why)
+        if self._closing:
+            return  # _shutdown stops every machine
+        if what == "stop" or (what == "drain" and r.phase == STOPPING):
+            self._fail(f"stopping {r.name} failed: {why}")  # the shutdown stops it
+        elif (what == "boot" and r.phase == STARTING) or (what == "drain" and r.phase == DRAINING):
+            # As after a start that failed: the machine is stopped, not left in between.
+            # Only the task the phase belongs to: a start that dies once its replica serves
+            # or drains is logged above and no more, as the drain is still at work.
+            r.phase = STOPPING
+            r.task = self._spawn(r, "stop", self._stop_machine(
+                r, f"start failed: {why}" if what == "boot" else "scale in (the drain failed)"))
 
     async def _boot(self, r: Replica, decided_epoch: float) -> None:
         assert r.instance_id is not None
@@ -655,6 +724,12 @@ class Controller:
         def note(what: str, details: dict[str, object]) -> None:
             self.log("boot", replica=r.name, instance=r.instance_id, step=what,
                      after_s=round(self.now() - r.decided_at, 3), **details)
+            if what == "running" and r.instance_id is not None:
+                # its addresses, which the first "running" read may not have had yet
+                public, private = details.get("public_ip"), details.get("private_ip")
+                r.where = Instance(r.instance_id, "running",
+                                   str(public) if public else None,
+                                   str(private) if private else None)
 
         s = self.settings
         on_note: Note = note
@@ -677,41 +752,86 @@ class Controller:
             t.write(s.boot_dir, name)
         if t.error is not None and r.phase == STARTING:
             r.phase = STOPPING
-            r.task = asyncio.create_task(self._stop_machine(r, f"start failed: {t.error}"))
+            r.task = self._spawn(r, "stop", self._stop_machine(r, f"start failed: {t.error}"))
 
     # ---- removing
 
     def _remove(self, r: Replica) -> None:
         if r.phase == STARTING:
             r.phase = STOPPING
-            r.task = asyncio.create_task(self._stop_machine(r, "scale in while starting"))
+            r.task = self._spawn(r, "stop", self._stop_machine(r, "scale in while starting"))
         elif r.phase == ACTIVE:
             r.phase = DRAINING
-            r.task = asyncio.create_task(self._drain(r))
+            r.task = self._spawn(r, "drain", self._drain(r))
         self.log("decision", action="remove", replica=r.name, instance=r.instance_id,
                  load=r.load())
 
     async def _drain(self, r: Replica) -> None:
         loop = asyncio.get_running_loop()
+        s = self.settings
         t0 = loop.time()
-        await self._write_endpoints()
+        # Out of the router first. A machine is never stopped while llm-d's file may still
+        # list its replica: requests would go on being sent to it. If the file cannot be
+        # written, the replica goes back into service and the rule decides again.
+        while not await self._write_endpoints():
+            if loop.time() - t0 >= s.router_wait_s:
+                r.phase, r.last = ACTIVE, None
+                self.log("kept", replica=r.name, instance=r.instance_id,
+                         why="llm-d's endpoints file could not be written",
+                         waited_s=round(loop.time() - t0, 2))
+                return
+            await asyncio.sleep(s.drain_poll_s)
+        left = loop.time()
+        base = await self._scrape(r)  # what it holds as it leaves the file
         self.log("drain", replica=r.name, load=r.load())
-        await asyncio.sleep(self.settings.drain_grace_s)
+        await asyncio.sleep(s.drain_grace_s)
+        # Empty is not enough: between two requests a replica the router still uses is
+        # empty too. It must also have been sent nothing for drain_quiet_s. Requests that
+        # reached it since it left the file: those it finished, plus the change in what it
+        # holds. The highest count seen is kept, as its gauges and its counter are not
+        # updated at the same instant.
         idle = failures = 0
-        while loop.time() - t0 < self.settings.drain_timeout_s:
-            s = await self._scrape(r)
-            if s is None:
-                failures += 1
-                if failures >= 3:
-                    break
+        arrived, last_new = 0.0, left
+        empty: bool | None = False
+        while loop.time() - t0 < s.drain_timeout_s:
+            now = await self._scrape(r)
+            if now is None:
+                # Not read, which says nothing about the replica: the reads go through this
+                # controller's own tunnel, not the way the router's requests take. So the
+                # wait goes on (a machine that is gone is seen by _watch, which ends it),
+                # with a new tunnel after three failed reads, and again every 30 more.
+                failures, idle = failures + 1, 0
+                if failures % 30 == 3 and r.reopen is not None:
+                    await self._reopen(r)
             else:
                 failures = 0
-                idle = idle + 1 if s.waiting + s.running == 0 else 0
-                if idle >= 2:
+                if base is None:
+                    base = now
+                came = ((now.finished - base.finished) + (now.waiting + now.running)
+                        - (base.waiting + base.running))
+                if came > arrived:
+                    arrived, last_new = came, loop.time()
+                idle = idle + 1 if now.waiting + now.running == 0 else 0
+                if idle >= 2 and loop.time() - last_new >= s.drain_quiet_s:
+                    empty = True
                     break
-            await asyncio.sleep(self.settings.drain_poll_s)
-        self.log("drained", replica=r.name, empty=idle >= 2,
-                 waited_s=round(loop.time() - t0, 2))
+            await asyncio.sleep(s.drain_poll_s)
+        if not empty and failures:
+            empty = None  # it could not be read at the end: not known
+        waited = round(loop.time() - t0, 2)
+        self.log("drained", replica=r.name, empty=empty, waited_s=waited,
+                 arrived=round(arrived) if base is not None else None,
+                 last_arrival_s=round(last_new - left, 2) if arrived > 0 else None)
+        if empty is not True and arrived > 0 and loop.time() - last_new < s.drain_quiet_s:
+            # The time is up and requests still reach it: the router has not applied the
+            # file. Stopped now, its machine would fail them. Back into service, as when
+            # the file could not be written. Also when the last reads failed (empty is
+            # None) less than drain_quiet_s after a request was seen to arrive.
+            r.phase, r.last = ACTIVE, None
+            await self._write_endpoints()
+            self.log("kept", replica=r.name, instance=r.instance_id,
+                     why="requests were still being sent to it", waited_s=waited)
+            return
         await self._stop_machine(r, "scale in")
 
     async def _stop_machine(self, r: Replica, why: str) -> None:
@@ -729,10 +849,17 @@ class Controller:
         deadline = loop.time() + 900.0
         while r.instance_id in self.cloud.starting and loop.time() < deadline:
             await asyncio.sleep(0.2)  # a stop sent before a start lands would be undone
-        await self._ec2_stop(r.instance_id)
+        # "stopped" is final only once EC2 has accepted a stop. It refuses one while the
+        # machine is pending, and just after an accepted start its reads can still say
+        # "stopped" (boot_timer.py allows 20 s for that): a refused stop followed by such
+        # a read would leave the machine to start and run outside the fleet. EC2 also
+        # accepts a stop in those seconds, so until they are over (_settled) "stopped"
+        # counts only after a read that said "stopping".
+        accepted = await self._ec2_stop(r.instance_id)
         last_stop = loop.time()
-        state = ""  # read it at least once after the stop
-        while state != "stopped" and loop.time() < deadline and self.fatal is None:
+        state, moved = "", False  # read it at least once after the stop
+        while (not (accepted and state == "stopped" and (moved or self._settled(r.instance_id)))
+               and loop.time() < deadline and self.fatal is None):
             await asyncio.sleep(self.settings.boot_poll_s)
             try:
                 inst = await asyncio.to_thread(self.cloud.state, r.instance_id)
@@ -744,17 +871,28 @@ class Controller:
                 continue
             self._observe(inst)
             state = inst.state
+            moved = moved or (accepted and state == STOPPING)
             # A start request still in flight when the stop was sent can start it again.
-            if state in ("pending", "running") and loop.time() - last_stop > 5.0:
-                await self._ec2_stop(r.instance_id)
+            again = state in ("pending", "running") or not accepted
+            if again and loop.time() - last_stop > self.settings.stop_again_s:
+                accepted = await self._ec2_stop(r.instance_id)
                 last_stop = loop.time()
+                state, moved = "", False  # only a read made after this stop counts
         r.address, r.last = None, None
-        if state == "stopped":
+        if accepted and state == "stopped":
             r.phase = STOPPED
             self.log("removed", replica=r.name, instance=r.instance_id, why=why)
         else:
             self.log("error", what="stop", instance=r.instance_id,
-                     message=f"still {state}; left out of the fleet")
+                     message=(f"still {state}" if accepted else
+                              f"EC2 accepted no stop (last read: {state or 'none'})")
+                     + "; left out of the fleet")
+
+    def _settled(self, instance_id: str) -> bool:
+        """False while a "stopped" read of the machine may be an old one: for
+        start_grace_s after its last start request that EC2 may have accepted."""
+        at = self.cloud.start_at.get(instance_id)
+        return at is None or time.monotonic() - at >= self.settings.start_grace_s
 
     async def _ec2_stop(self, instance_id: str) -> bool:
         for attempt in range(3):
@@ -770,14 +908,21 @@ class Controller:
                 self.log("ec2_call", op="stop", instance=instance_id, ok=False,
                          error=str(e)[:300])
                 if attempt < 2:
-                    await asyncio.sleep(2.0)
+                    await asyncio.sleep(self.settings.stop_retry_s)
         return False
 
     # ---- watching
 
     def _observe(self, inst: Instance) -> None:
         r = self._by_id.get(inst.id)
-        if r is None or inst.state == r.ec2:
+        if r is None:
+            return
+        if inst.state == "running":
+            if inst.public_ip or r.where is None:
+                r.where = inst
+        elif inst.state in ("pending", "stopped"):
+            r.where = None  # its public address changes at every start
+        if inst.state == r.ec2:
             return
         self.log("ec2_state", instance=inst.id, replica=r.name, to=inst.state,
                  public_ip=inst.public_ip, private_ip=inst.private_ip, **{"from": r.ec2})
@@ -805,7 +950,7 @@ class Controller:
                     if r.task is not None and not r.task.done():
                         r.task.cancel()
                     r.phase = STOPPING
-                    r.task = asyncio.create_task(self._stop_machine(r, "lost"))
+                    r.task = self._spawn(r, "stop", self._stop_machine(r, "lost"))
 
     async def _reopen(self, r: Replica) -> None:
         """A replica's /metrics has not answered three times: its SSH tunnel may have
@@ -818,7 +963,7 @@ class Controller:
             r.tunnel = await r.reopen()
             r.failures = 0
             self.log("tunnel", replica=r.name, reopened=True)
-        except CloudError as e:
+        except (CloudError, OSError) as e:
             self.log("tunnel", replica=r.name, reopened=False, message=str(e)[:300])
 
     async def _scrape(self, r: Replica) -> Sample | None:
@@ -826,13 +971,15 @@ class Controller:
             return None
         return await scrape(r.tunnel.base, self.settings.scrape_timeout_s)
 
-    async def _write_endpoints(self) -> None:
+    async def _write_endpoints(self) -> bool:
+        """Make llm-d's endpoints file list the active replicas. False if it could not
+        be written: it then still has what was last written, and every tick tries again."""
         async with self._ep_lock:
             eps = [Endpoint(r.name, *r.address) for r in self.replicas
                    if r.phase == ACTIVE and r.address is not None]
             text = render_endpoints(eps, self.settings.model)
             if text == self._ep_text:
-                return
+                return True
             for attempt in range(3):
                 try:
                     await self.endpoints.write(text)
@@ -843,12 +990,14 @@ class Controller:
                     continue
                 self._ep_text = text
                 self.log("endpoints", names=[e.name for e in eps])
-                return
+                return True
+            return False
 
     # ---- the end
 
     async def _shutdown(self) -> list[str]:
         """Stop every machine started here. Returns those that may still be running."""
+        self._closing = True
         self.log("shutdown", fatal=self.fatal)
         tasks = [t for r in self.pool for t in (r.boot_task, r.task)
                  if t is not None and not t.done()]
@@ -861,9 +1010,16 @@ class Controller:
         for r in self.pool:
             if r.phase != STOPPED:
                 r.phase = STOPPING
+        # A start request still in flight would undo a stop sent before it lands, as in
+        # _stop_machine: the stops wait for it (an AWS call ends within 90 s).
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 120.0
+        while self.cloud.starting and loop.time() < deadline:
+            await asyncio.sleep(0.2)
         # Machines first: a slow link to the router must not keep them running.
         failed = await asyncio.to_thread(self.cloud.stop_all)
         self.log("stop_all", failed=failed)
+        await self._power_off(failed)
         try:
             await asyncio.wait_for(self._write_endpoints(), 90.0)
         except TimeoutError:
@@ -872,7 +1028,7 @@ class Controller:
             if r.tunnel is not None:
                 await r.tunnel.close()
                 r.tunnel = None
-        left = await self._wait_stopped()
+        left = await self._wait_stopped(failed)
         self.log("end")
         self.log("summary", **summarize(self.log.records))
         if left:
@@ -881,11 +1037,40 @@ class Controller:
                   file=sys.stderr, flush=True)
         return left
 
-    async def _wait_stopped(self) -> list[str]:
+    async def _power_off(self, ids: Iterable[str]) -> None:
+        """AWS did not stop these machines (an expired sign-in, most likely): tell each
+        over SSH to power itself off, which stops it. Its own power-off timer
+        (--poweroff-min) would otherwise be all that is left."""
+
+        async def one(i: str) -> None:
+            r = self._by_id.get(i)
+            if r is None:
+                return
+            ok, why = False, "no address seen"
+            if r.where is not None:
+                try:
+                    ok = await asyncio.wait_for(self.host.power_off(r.where), 150.0)
+                    why = "" if ok else ("no success reported over SSH; the machine may "
+                                         "still have taken the order")
+                except (CloudError, OSError, TimeoutError) as e:
+                    why = str(e)[:300] or "no answer"
+            self.log("power_off", replica=r.name, instance=i, ok=ok,
+                     **({} if ok else {"message": why}))
+
+        await asyncio.gather(*(one(i) for i in sorted(ids)))
+
+    async def _wait_stopped(self, refused: Iterable[str] = ()) -> list[str]:
+        """Watch every machine started here until EC2 reports it stopped. `refused`: those
+        whose stop EC2 has not accepted. For them a "stopped" read proves nothing yet
+        (see _stop_machine), so a stop is sent until one is accepted. Nor does it for a
+        machine started a moment ago, until a read has said "stopping" or the start's
+        grace is over: its start may have landed after the read, or after the stop."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.settings.exit_wait_s
         last: dict[str, str] = {}
         pending = set(self.ever_started)
+        unproven = set(refused) & pending
+        moved: set[str] = set()  # read "stopping" here, after an accepted stop
         while pending:
             for i in sorted(pending):
                 try:
@@ -898,14 +1083,20 @@ class Controller:
                     continue
                 self._observe(inst)
                 last[i] = inst.state
-                if inst.state == "stopped":
-                    pending.discard(i)
-                elif inst.state in ("pending", "running"):
-                    await self._ec2_stop(i)
+                if inst.state == STOPPING and i not in unproven:
+                    moved.add(i)
+                if inst.state == "stopped" and i not in unproven:
+                    if i in moved or self._settled(i):
+                        pending.discard(i)
+                elif inst.state in ("pending", "running") or i in unproven:
+                    moved.discard(i)
+                    if await self._ec2_stop(i):
+                        unproven.discard(i)
             if not pending or self._hurry or loop.time() >= deadline:
                 break
             await asyncio.sleep(self.settings.boot_poll_s)
-        return sorted(i for i in pending if last.get(i, "running") in ("pending", "running"))
+        return sorted(i for i in pending if i in unproven or i not in moved
+                      or last.get(i, "running") in ("pending", "running"))
 
 
 # ---------------------------------------------------------------- command line
@@ -933,10 +1124,11 @@ def _pairs(specs: Sequence[str], what: str) -> list[tuple[str, str]]:
 
 
 DRY = {"period": 0.5, "queue_hi": 4.0, "util_lo": 0.3, "cooldown_out": 2.0, "stable_in": 2.0,
-       "scale_in_delay": 2.0, "startup_s": 3.0, "drain_grace": 0.5, "max_instances": 1}
+       "scale_in_delay": 2.0, "startup_s": 3.0, "drain_grace": 0.5, "drain_quiet": 0.5,
+       "max_instances": 1}
 REAL = {"period": 15.0, "queue_hi": 5.0, "util_lo": 0.3, "cooldown_out": 60.0,
         "stable_in": 300.0, "scale_in_delay": 300.0, "startup_s": FleetConfig().startup_s,
-        "drain_grace": 5.0, "max_instances": 1}
+        "drain_grace": 5.0, "drain_quiet": 10.0, "max_instances": 1}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -995,6 +1187,9 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--duration", type=float, help="seconds to control, then stop everything")
     r.add_argument("--ready-file", type=Path, help="touched once the initial fleet serves")
     r.add_argument("--drain-grace", type=float, help="seconds")
+    r.add_argument("--drain-quiet", type=float,
+                   help="seconds without a new request before a removed replica's "
+                        "machine is stopped")
     r.add_argument("--drain-timeout", type=float, default=600.0)
     r.add_argument("--start-retry", type=float, default=30.0,
                    help="seconds between start requests while AWS has no capacity")
@@ -1023,7 +1218,8 @@ def _settings(a: argparse.Namespace, n_fixed: int) -> tuple[Settings, FleetConfi
         raise SystemExit(f"need --min-replicas ({min_r}) <= --initial ({initial}) <= "
                          f"fixed + min(--max-instances, machines) ({max_r})")
     s = Settings(period_s=a.period, model=a.model, initial=initial, duration_s=a.duration,
-                 drain_grace_s=a.drain_grace, drain_timeout_s=a.drain_timeout,
+                 drain_grace_s=a.drain_grace, drain_quiet_s=a.drain_quiet,
+                 drain_timeout_s=a.drain_timeout,
                  start_retry_s=a.start_retry, ready_file=a.ready_file, boot_dir=a.boot_dir)
     if a.prefill_s_per_token is not None:
         s.prefill_s_per_token = a.prefill_s_per_token
@@ -1134,6 +1330,7 @@ async def _main_dry(a: argparse.Namespace) -> int:
         settings.ec2_poll_s, settings.boot_poll_s = 1.0, 0.1
         settings.drain_poll_s, settings.start_retry_s = 0.2, 0.5
         settings.scrape_timeout_s, settings.exit_wait_s = 2.0, 15.0
+        settings.start_grace_s = 1.0
         ep_path = tmp / "endpoints.yaml"
         cloud = Guard(fake, pool_ids, a.max_instances)
         log("config", **_config_record(a, cfg, scaler, fixed, pool), dry_run=True,
