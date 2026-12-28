@@ -89,3 +89,109 @@ Two test runs, which are not results of this experiment and enter no table:
 a 30-minute run on 23 December that added three replicas, and a one-hour run on
 24 December (`threshold-q1:best`, the same Saturday from 09:00) that removed
 replicas on real machines for the first time. Neither compared the two starts.
+
+## Added on 28 December 2026: 14 more runs, decided after 19 results
+
+Written on 28 December 2026 at about 18:00 EST, while run 20 (`threshold-q2:best`)
+was in progress; its request file was not yet copied and its lateness was not
+known. The commit's date is the record. If the commit is later than the end of
+run 20 (about 19:07 EST), run 20 had finished by then but had not been analysed.
+Nothing above is changed, and the headline stays as it came out.
+
+**What is added.** Fourteen runs on the same machines, window and arrivals, one
+run each, in this order, after run 20:
+
+```
+FLEET_RUNS="threshold-q0.5:best threshold-q0.5:stock predictive-h0.8:best predictive-h0.8:stock threshold-q3:stock threshold-q3:best threshold-q8:best threshold-q8:stock predictive-h0.6:stock predictive-h0.6:best threshold-q0.25:stock threshold-q0.25:best predictive-h1.0:stock predictive-h1.0:best" SCALE_START="2024-05-11 09:30" SCALE_HOURS=4.5 FLEET_PEAK=20 SCALE_DIR=autoscale_fleet SCALE_LEAD_STOCK=391 SCALE_LEAD_BEST=236 SCALE_UNTIL=1798770540
+```
+
+The threshold rule then has `queue_hi` 0.25, 0.5, 1, 2, 3, 5 and 8 with each
+start, and the predictive rule headroom 0.6, 0.8, 1.0 and 1.2. `queue_hi` 0.25
+is the rule's limit with four machines: with one to three replicas active, one
+waiting request starts a replica.
+
+**Why.** The curve had eight separate points and did not show how cost and
+lateness move with a rule's setting. One setting of each rule is now swept and
+its points are joined into a line per start, with the fixed fleets as reference
+points. A sweep over the rule's range also answers the worry that the settings
+chosen first look tuned.
+
+**The order.** The two starts of a setting run back to back, so that a slow
+change of the testbed cancels inside a pair and a list cut short keeps whole
+pairs. Which start goes first is balanced: two threshold pairs begin with each
+start, the predictive pairs split two and one, each start falls in each of the
+five daily run slots once or twice, and no start runs three times in a row.
+Eight assignments meet this for this order of pairs; one was drawn with
+`random.Random(20261228)`. The pairs are ordered by what a lost slot would
+cost: headroom 1.0 is last, because it lies next to the existing 1.2, and is
+lost first, as a whole pair; `queue_hi` 0.25 is next. The capacity reservation
+ends on 31 December at 18:59 EST; `SCALE_UNTIL` keeps a run from starting after
+13:44 that day. The rule for repeating a run is unchanged, and a repeat takes
+its hours from the end of the list. No run is added after these without a new
+entry here.
+
+**A start that fails.** Two starts so far failed before the replica served (the
+launch command's connection timed out). One is in `threshold_stock_3`: the
+replica decided at minute 19.5 never served and was stopped at minute 20.1.
+Such a start is kept and flagged, like a slow start. Under "When a run is
+repeated", `threshold_stock_3` is a candidate for a repeat when hours remain;
+the hours before the reservation ends go to the 14 added runs first. The code
+that starts a replica is not changed for the added runs.
+
+**What was known when this was decided.** The 19 finished runs (mean GPU-h,
+% late): fixed 4: 18.33, 0.36; fixed 3: 13.75, 2.14; threshold with `queue_hi`
+5: stock 10.06, 3.83 and best 10.32, 3.38; with `queue_hi` 1: stock 12.24, 1.28
+and best 12.13, 0.87; with `queue_hi` 2, stock only: 12.48, 1.55; predictive:
+stock 17.99, 0.46 and best 17.04, 0.46. The headline as planned: best run 2
+(4.09%) is above every stock run, so "not separated with three repeats"; that
+stands. Also known: the planning simulator's predictions of 28 December for
+`queue_hi` 0.25, 0.5, 1.5, 3, 4, 8 and 12, headroom 0.6, 0.8 and 1.0, and a
+fixed fleet of 2 (`fleet_plan/predictions_before_sweep_2026-12-28.json`,
+SHA-256 c4df7f74d9b838b44aeae2750637444d16ba1c4f06280d3bcf140ce076a46efd, a file
+that is not tracked here). They are a planning aid and are not results; the added
+runs will show how far they were off. The settings were chosen for their
+spacing along the curve: 1.5 and 4 lie between neighbours that are already
+close, and 12 lies beyond 8. A fixed fleet of 2 (predicted 26% late), a third
+pair at `queue_hi` 1 and a second pair at `queue_hi` 2 were considered and left
+out.
+
+**What changes in the analysis.**
+
+- The curve: each rule's points of one start are joined in order of the
+  setting, not of cost. Every run is its own small point. The 14 added runs are
+  marked as added.
+- No claim rests on where one single-run point lies. The spread of repeats is
+  read from the settings that have repeats.
+- Threshold rule, stock against best at the same setting: D = late or failed
+  (%) with stock minus with best, means over repeats. Counted: the settings
+  whose pair was not complete when this was written, `queue_hi` 0.25, 0.5, 2, 3
+  and 8. If the start made no difference, D > 0 at all five would happen once
+  in 32 times. Five of five counts for a difference; four of five is "same
+  direction, not established"; three or fewer counts against. With fewer than
+  five pairs finished it is "not established" whatever the count. `queue_hi` 1
+  (D = 0.41) and 5 (D = 0.45) were known; they are shown and not counted. Each
+  pair's difference in GPU-h is given next to its D, because a setting moves
+  cost and lateness together; a pair more than 0.5 GPU-h apart (the largest
+  difference between two repeats so far) is marked as not at equal cost.
+- Cost at a level of lateness: for each start, the cheapest autoscaled
+  configuration (either rule, any setting, means over repeats) with at most 1%
+  late or failed, and the same at 2%. For these two levels only, this replaces
+  "no setting of one start is matched after the fact against another setting of
+  the other start". The level of 1% was chosen knowing that `queue_hi` 1 gives
+  0.87% with best and 1.28% with stock. Known now: at 1%, best 12.13 GPU-h and
+  stock 17.99; at 2%, 12.13 and 12.24. Both levels are reported whatever they
+  show, with no interpolation between settings.
+- Predictive rule: the difference in GPU-h at each headroom, with the
+  difference in lateness. It is described and not tested: four pairs cannot
+  settle anything by counting, and the rule looks ahead by its start-up time,
+  so a lower cost with best is expected.
+- Per run, added: the ticks at which the rule asked for a machine and none was
+  free (18 and 22 in the predictive runs with best, 8 and 7 with stock, none in
+  the threshold runs so far); the time of day the run began; and the median
+  time to first token of the requests of the first 3 minutes, when only replica
+  0 serves (0.365 to 0.379 s in the 15 autoscaled runs so far). A run outside
+  0.35 to 0.40 s is marked, not dropped.
+
+**What will be reported.** All 34 runs, each as its own point; the headline as
+planned; the count out of five with every D; both levels; every attempt. No
+simulator number is a result.
