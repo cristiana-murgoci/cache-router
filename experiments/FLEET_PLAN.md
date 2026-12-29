@@ -195,3 +195,51 @@ out.
 **What will be reported.** All 34 runs, each as its own point; the headline as
 planned; the count out of five with every D; both levels; every attempt. No
 simulator number is a result.
+
+## Added on 29 December 2026: the simulator as a model, and its test
+
+Written on 29 December 2026 at about 18:40 EST, with 4 of the 14 added runs
+finished (`threshold-q0.5` and `predictive-h0.8`, both starts) and the fifth in
+progress. None of the 14 had been analysed or compared with its prediction when
+this was written. The commit's date is the record.
+
+**What changes.** Above, simulator numbers are a planning aid and not results.
+That stays true: a real run is never replaced or corrected by a simulated one.
+What is added is one use. The planning simulator (`sim/fleet.py` and
+`sim/stepengine.py` as committed on 12 December, wrapped by
+`fleet_plan/tool/plan.py`, SHA-256
+6e65a41cf9df079c6abd56c87a333602891cdd1deb4b971fba45c2bd59a0541c, not yet
+tracked here) may appear in the paper as a model, labelled as simulated
+wherever it appears, to the extent that it passes the test below.
+
+**Why.** Real runs are few: 34 runs, four machines, one window. A model that
+has been checked against them can show what lies between the measured settings
+and what would happen under conditions that were not run. Without the check it
+would show nothing.
+
+**The test.** The predictions saved on 28 December, before any added run
+(`fleet_plan/predictions_before_sweep_2026-12-28.json`, SHA-256 given above),
+are compared with the 14 added runs. For each run: predicted GPU-hours and
+predicted late or failed (%), each the median over the four poll phases in the
+file, against the measured value. Reported for all 14, whatever they show: each
+error, the median and the largest absolute error, whether the measured value
+lies inside the range of the four phases, and whether the model has the same
+sign as the measurement for the difference between the two starts at each new
+setting (lateness for the threshold pairs, GPU-hours for the predictive pairs).
+
+**How it is read.** For GPU-hours the model counts as within the spread of
+repeats if its median absolute error over the runs that finish is at most 0.5
+GPU-h; for lateness, if it is at most 0.35 points. These are about the largest
+differences seen between two repeats of one setting in the first 20 runs (0.52
+GPU-h; 0.34 points, leaving out the one pair that differed by 1.19). If both
+hold, a simulated line for each rule and start may be drawn behind the measured
+points, and model values for conditions that were not run may be reported in a
+section of their own, both labelled as simulated and with these errors stated.
+If one does not hold, no simulated line is drawn in the figure of cost against
+lateness; the comparison is shown either way.
+
+**If the simulator is changed.** It is used as it was on 28 December. If it is
+changed after this comparison (for example the time to stop a machine, which
+it assumes to be 340 s and which measured 367 to 395 s), the change is
+reported with the errors before and after, and a changed simulator is tested
+again on runs it has not seen before any claim rests on it.
