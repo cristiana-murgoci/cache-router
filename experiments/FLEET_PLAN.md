@@ -312,3 +312,75 @@ If these runs finish, all 34 runs have been driven from the laptop.
 Expected times, from the lengths of the finished runs: run 30 from about 12:00
 to 16:50 EST, `predictive-h1.0:stock` to about 21:48, and `predictive-h1.0:best`
 to about 02:37 on 1 January.
+
+## Added on 31 December 2026: corrections and additions to the note of 07:51
+
+Written on 31 December 2026 at 12:49 EST, during run 30 (its load began at
+12:10) and before the two `predictive-h1.0` runs began. The three notes above
+were committed unchanged at 12:46 EST, before this one was added. The notes of
+00:30 and 02:07 were therefore not committed before their runs began; for them
+the launcher's and the driver's logs are the record of the order. Of
+`threshold-q0.25:best`, which ended at 11:52, nothing had been seen except
+that it finished. No analysis had been run on any result since 29 December.
+
+**Corrections.**
+
+- The note of 07:51 says it changes the note before it in one point. It changes
+  three statements. The reservation's end, given as 18:59 EST on 31 December in
+  the section of 28 December and in the two notes before, is 04:59 EST on 1
+  January. The laptop, which the note of 00:30 gave about twelve more hours,
+  drives the runs until they end. The two `predictive-h1.0` runs are made from
+  the laptop: with the later end they fit into the chain already running, and
+  AWS does not assure a new reservation of the same machines at a later date.
+- Its remark on the note before: that note was saved at 02:07 (the file's time
+  then, which can no longer be checked); its launcher was started at 02:10:52
+  and its driver at 02:11:52. A queue for run 30 from the laptop had been
+  started once before, at 00:30:35, while the note of 00:30 left run 30 for a
+  driver machine in the cloud. It ended with the session at 02:02 and started
+  nothing.
+- What was known of `threshold-q0.25:stock` at 07:51: the line that had been
+  seen showed every request after the first tenth answered and a 99th
+  percentile of the time to first token of 0.89 s. So it was known that at most
+  1% of those requests were late.
+
+**Additions.**
+
+- "Finished" means that the driver has written the run's `.done` file: its
+  controller ended with exit 0 and its request file was copied from replica 0.
+  A run that is finished in this sense and is later found void under "When a
+  run is repeated" is repeated by a new entry here.
+- The two `predictive-h1.0` runs are started by a queue script,
+  `fleet_plan/then_h10.sh` (SHA-256 1e280a55035870de9b7f527f84f750a7b3dc67787b093f79926ddf4c71475a3e,
+  started at 07:51:21 EST), which waits for run 30's launcher to end and then
+  becomes the launcher `fleet_plan/continue_runs.sh` (SHA-256
+  6d245bb6d8c4ed9f0bbf14cacd08337e0df10932345bb4f8382cf4f7e39efb86). Neither
+  file is tracked here.
+- The limit of 23:44 EST holds for the session of the two `predictive-h1.0`
+  runs. Run 30 kept its limit of 13:44 EST, because its queue was started at
+  02:11 and was not changed; it began at 12:00.
+- If run 30 does not finish, or if only one of the two `predictive-h1.0` runs
+  finishes, nothing is started again by itself, and what is done with the runs
+  that are left, and from where, is entered here before anything is started.
+  The sentence "If run 30 does not finish, the note above stands as written"
+  in the note of 02:07 was written for a reservation ending at 18:59 and no
+  longer settles that.
+- The laptop was on another network from 31 December 00:06 on (the driver's
+  log shows another public address). Runs 1 to 29 were driven from the first
+  network and the last five from the second, so the two runs of the
+  `predictive-h0.6` pair were not driven from the same one. That is reported
+  with the runs.
+- The balance of the order fixed on 28 December no longer holds for the last
+  five runs. The two runs of the `predictive-h0.6` pair lie about 26 hours
+  apart, not back to back. Among the finished runs three stock runs follow one
+  another (`threshold-q8`, `predictive-h0.6`, `threshold-q0.25`). The runs of
+  31 December began at 02:13, 07:03 and 12:00 and are expected to begin at about
+  16:58 and 21:48, about two hours later in the day than the slots the order
+  was balanced over.
+- A `.done` file does not show that the controller could read the replicas
+  throughout a run. Before a run is analysed its log is checked for ticks
+  without metrics and for a jump between the wall clock and the controller's
+  clock (the laptop asleep or off the network), for all 34 runs and the kept
+  attempts, and the counts are reported with the runs.
+- Of a void attempt the driver keeps the controller's log and the start
+  records under a name ending in `.attempt_` and the time of day. Its router
+  log and the controller's output file are written anew by the repeat.
