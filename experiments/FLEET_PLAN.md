@@ -243,3 +243,72 @@ changed after this comparison (for example the time to stop a machine, which
 it assumes to be 340 s and which measured 367 to 395 s), the change is
 reported with the errors before and after, and a changed simulator is tested
 again on runs it has not seen before any claim rests on it.
+
+## Added on 31 December 2026: run 30 lost, and the order of what is left
+
+Written on 31 December 2026 at about 00:30 EST. Run 30 (`predictive-h0.6:best`)
+was 2 h 06 min in when the laptop that drives the runs was closed on 30
+December at 16:51; the machines then powered themselves off. The run is void
+under "When a run is repeated" (the laptop) and its files are kept as an
+attempt. Runs 21 to 29 finished normally. Of these, `threshold-q3:best`,
+`threshold-q8` (both starts) and `predictive-h0.6:stock` had not been analysed
+when this was written.
+
+What is left: `predictive-h0.6:best` (again), `threshold-q0.25` (both starts)
+and `predictive-h1.0` (both starts). The laptop is available for about twelve
+more hours, which is two runs. They go to `threshold-q0.25:stock` and then
+`threshold-q0.25:best`: a whole pair, as the order above intends, and the fifth
+of the pairs counted in the comparison fixed on 28 December. The other three
+runs are made later from a driver machine in the cloud. Because the place the
+driver runs from then changes, `predictive-h0.6:stock` is run again as well, so
+that each pair is driven from one place, and both `predictive-h0.6:stock` runs
+are reported. That change is entered here before those runs start.
+
+## Added on 31 December 2026: a second interruption, and run 30 from the laptop
+
+Written on 31 December 2026 at about 02:15 EST, before the runs it describes
+were started. `threshold-q0.25:stock` began its load at 00:39 and was 1 h 22 min
+in when the session that drives the runs ended at 02:02 (the account on the
+laptop was signed out). The run is void under "When a run is repeated" (the
+driver) and its files are kept as an attempt; nothing of it had been analysed.
+
+The two `threshold-q0.25` runs are started again in the same order. If both
+finish, `predictive-h0.6:best` (run 30) is then made again from the laptop,
+provided it can begin before 13:44 EST, so that it ends before the reservation
+does. That changes the note above in one point: the `predictive-h0.6` pair is
+then driven from one place, the laptop, and `predictive-h0.6:stock` is not run
+again. If run 30 does not finish, the note above stands as written. The two
+`predictive-h1.0` runs are still for the driver machine in the cloud.
+
+## Added on 31 December 2026: the reservation's end moved, and the two `predictive-h1.0` runs from the laptop
+
+Written on 31 December 2026 at 07:51 EST, before the runs it describes
+were started. (The note above says it was written at about 02:15 EST; the
+file's time shows 02:07, before its runs were started at 02:10.)
+
+`threshold-q0.25:stock` finished at 07:03 EST and its controller ended
+normally. Of its result only the line the driver prints at the end had been
+seen (requests answered, cache hit rate, time to first token); its lateness and
+GPU-hours had not been computed. `threshold-q0.25:best` began its load at 07:12
+and was in progress. `predictive-h0.6:best` (run 30) had not begun.
+
+At 07:39 EST the end of the capacity reservation was moved from 18:59 EST on 31
+December to 04:59 EST on 1 January 2027; nothing else about it was changed, and
+the four machines are the same. The reason is the two runs of the list that
+were still left, `predictive-h1.0:stock` and `predictive-h1.0:best`: they did
+not fit before 18:59.
+
+That changes the note above in one point. The two `predictive-h1.0` runs are
+not left for a driver machine in the cloud: they are made from the laptop, in
+the order fixed on 28 December (stock, then best), in one driver session that
+starts by itself when the session of run 30 has ended. It starts only if
+`threshold-q0.25:stock`, `threshold-q0.25:best` and `predictive-h0.6:best` are
+all finished by then; if one is not, nothing is started by itself, and what is
+done instead is entered here first. The settings are those of the 14 added runs
+except `SCALE_UNTIL=1798806540`: the driver begins no run after 23:44 EST on 31
+December, so that a run of the usual length ends before the reservation does.
+If these runs finish, all 34 runs have been driven from the laptop.
+
+Expected times, from the lengths of the finished runs: run 30 from about 12:00
+to 16:50 EST, `predictive-h1.0:stock` to about 21:48, and `predictive-h1.0:best`
+to about 02:37 on 1 January.
